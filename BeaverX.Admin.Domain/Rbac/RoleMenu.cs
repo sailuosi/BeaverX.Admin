@@ -1,7 +1,9 @@
-using BeaverX.Domain.Entities;
+﻿using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Rbac;
 
+[SooTable("sys_role_menus")]
 public class RoleMenu : Entity
 {
     public long RoleId { get; set; }

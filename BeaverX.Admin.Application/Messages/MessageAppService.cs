@@ -2,10 +2,11 @@ using BeaverX.Admin.Application.Contracts.Messages;
 using BeaverX.Admin.Application.Contracts.Messages.Dtos;
 using BeaverX.Admin.Application.Realtime;
 using BeaverX.Admin.Domain.Messages;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
 using BeaverX.Domain.Users;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Messages;
 
@@ -14,30 +15,35 @@ public class MessageAppService : IMessageAppService, IScopedDependency
     private readonly IRepository<UserMessage> _messageRepository;
     private readonly RealtimePublisher _realtimePublisher;
     private readonly ICurrentUser _currentUser;
+    private readonly MooSqlSession _session;
 
     public MessageAppService(
         IRepository<UserMessage> messageRepository,
         RealtimePublisher realtimePublisher,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        MooSqlSession session)
     {
         _messageRepository = messageRepository;
         _realtimePublisher = realtimePublisher;
         _currentUser = currentUser;
+        _session = session;
     }
 
-    public async Task<List<MessageDto>> GetListAsync(CancellationToken cancellationToken = default)
+    public Task<List<MessageDto>> GetListAsync(CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
-        var messages = await _messageRepository.GetQueryable()
-            .Where(x => x.UserId == userId)
-            .OrderBy(x => x.IsRead)
-            .ThenByDescending(x => x.CreationTime)
-            .Take(50)
-            .ToListAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        return messages
+        var page = _session.GetRepository<UserMessage>().GetPageList(50, 1, (c, m) =>
+        {
+            c.where(() => m.UserId, userId);
+            c.orderBy(() => m.IsRead)
+                .orderByDesc(() => m.CreationTime);
+        });
+
+        return Task.FromResult(page.Items
             .Select(ToDto)
-            .ToList();
+            .ToList());
     }
 
     public async Task<int> GetUnreadCountAsync(CancellationToken cancellationToken = default)

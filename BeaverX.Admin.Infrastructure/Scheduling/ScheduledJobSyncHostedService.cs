@@ -3,7 +3,6 @@ using BeaverX.Admin.Domain.Scheduling;
 using BeaverX.Domain.Repositories;
 using Hangfire;
 using Hangfire.Storage;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -40,9 +39,9 @@ public class ScheduledJobSyncHostedService : IHostedService
         var registrar = scope.ServiceProvider.GetRequiredService<IHangfireScheduledJobRegistrar>();
         var pauseService = scope.ServiceProvider.GetRequiredService<IRecurringJobPauseService>();
 
-        var jobs = await jobRepository.GetQueryable()
+        var jobs = (await jobRepository.GetListAsync(cancellationToken))
             .OrderBy(x => x.Id)
-            .ToListAsync(cancellationToken);
+            .ToList();
 
         IReadOnlyList<RecurringJobDto> hangfireJobs = [];
         if (_hangfireOptions.Value.BusinessJobStartupSyncMode == BusinessJobStartupSyncMode.MergeFromHangfire)

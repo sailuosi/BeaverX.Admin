@@ -3,25 +3,30 @@ using System.Text;
 using BeaverX.Admin.Application.Contracts.Caching;
 using BeaverX.Admin.Application.Contracts.Rbac;
 using BeaverX.Admin.Domain.Rbac;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using mooSQL.data;
+using mooSQL.linq;
 
 namespace BeaverX.Admin.Application.Rbac;
 
 public class RefreshTokenService : IScopedDependency
 {
     private readonly IRepository<UserRefreshToken> _refreshTokenRepository;
+    private readonly MooSqlSession _session;
     private readonly ICacheService _cache;
     private readonly JwtOptions _options;
 
     public RefreshTokenService(
         IRepository<UserRefreshToken> refreshTokenRepository,
+        MooSqlSession session,
         ICacheService cache,
         IOptions<JwtOptions> options)
     {
         _refreshTokenRepository = refreshTokenRepository;
+        _session = session;
         _cache = cache;
         _options = options.Value;
     }
@@ -77,27 +82,24 @@ public class RefreshTokenService : IScopedDependency
                 return null;
             }
 
-            var affected = await RevokeByHashAsync(hash, now, replacedByTokenHash, cancellationToken);
+            var affected = RevokeByHash(hash, now, replacedByTokenHash);
             await RemoveCachedTokenAsync(cached.UserId, hash, cancellationToken);
             return affected > 0 ? cached.UserId : null;
         }
 
-        var token = await _refreshTokenRepository.GetQueryable()
-            .AsNoTracking()
-            .Where(x =>
-                x.TokenHash == hash &&
-                x.RevokedAt == null &&
-                !x.IsDeleted &&
-                x.ExpiresAt > now)
-            .Select(x => new { x.Id, x.UserId, x.ExpiresAt })
-            .FirstOrDefaultAsync(cancellationToken);
+        var token = await _refreshTokenRepository.FindAsync(
+            x => x.TokenHash == hash &&
+                 x.RevokedAt == null &&
+                 !x.IsDeleted &&
+                 x.ExpiresAt > now,
+            cancellationToken);
 
         if (token == null)
         {
             return null;
         }
 
-        var revoked = await RevokeByIdAsync(token.Id, now, replacedByTokenHash, cancellationToken);
+        var revoked = RevokeById(token.Id, now, replacedByTokenHash);
         if (revoked)
         {
             await RemoveCachedTokenAsync(token.UserId, hash, cancellationToken);
@@ -112,14 +114,13 @@ public class RefreshTokenService : IScopedDependency
         await RemoveAllCachedTokensForUserAsync(userId, cancellationToken);
 
         var now = DateTime.UtcNow;
-        await _refreshTokenRepository.GetQueryable()
+        cancellationToken.ThrowIfCancellationRequested();
+        _session.Db.useDbBus<UserRefreshToken>()
             .Where(x => x.UserId == userId && x.RevokedAt == null && !x.IsDeleted)
-            .ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(x => x.RevokedAt, now)
-                    .SetProperty(x => x.IsDeleted, true)
-                    .SetProperty(x => x.DeletionTime, now),
-                cancellationToken);
+            .Set(x => x.RevokedAt, now)
+            .Set(x => x.IsDeleted, true)
+            .Set(x => x.DeletionTime, now)
+            .DoUpdate();
     }
 
     private async Task CacheTokenAsync(
@@ -204,36 +205,24 @@ public class RefreshTokenService : IScopedDependency
         await _cache.RemoveAsync(key, cancellationToken);
     }
 
-    private Task<int> RevokeByHashAsync(
-        string hash,
-        DateTime now,
-        string? replacedByTokenHash,
-        CancellationToken cancellationToken) =>
-        _refreshTokenRepository.GetQueryable()
+    private int RevokeByHash(string hash, DateTime now, string? replacedByTokenHash) =>
+        _session.Db.useDbBus<UserRefreshToken>()
             .Where(x => x.TokenHash == hash && x.RevokedAt == null && !x.IsDeleted)
-            .ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(x => x.RevokedAt, now)
-                    .SetProperty(x => x.IsDeleted, true)
-                    .SetProperty(x => x.DeletionTime, now)
-                    .SetProperty(x => x.ReplacedByTokenHash, replacedByTokenHash),
-                cancellationToken);
+            .Set(x => x.RevokedAt, now)
+            .Set(x => x.IsDeleted, true)
+            .Set(x => x.DeletionTime, now)
+            .Set(x => x.ReplacedByTokenHash, replacedByTokenHash)
+            .DoUpdate();
 
-    private async Task<bool> RevokeByIdAsync(
-        long tokenId,
-        DateTime now,
-        string? replacedByTokenHash,
-        CancellationToken cancellationToken)
+    private bool RevokeById(long tokenId, DateTime now, string? replacedByTokenHash)
     {
-        var affected = await _refreshTokenRepository.GetQueryable()
+        var affected = _session.Db.useDbBus<UserRefreshToken>()
             .Where(x => x.Id == tokenId && x.RevokedAt == null && !x.IsDeleted)
-            .ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(x => x.RevokedAt, now)
-                    .SetProperty(x => x.IsDeleted, true)
-                    .SetProperty(x => x.DeletionTime, now)
-                    .SetProperty(x => x.ReplacedByTokenHash, replacedByTokenHash),
-                cancellationToken);
+            .Set(x => x.RevokedAt, now)
+            .Set(x => x.IsDeleted, true)
+            .Set(x => x.DeletionTime, now)
+            .Set(x => x.ReplacedByTokenHash, replacedByTokenHash)
+            .DoUpdate();
 
         return affected > 0;
     }

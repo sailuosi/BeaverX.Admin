@@ -2,7 +2,6 @@ using BeaverX.Admin.Domain.DataSeeder;
 using BeaverX.Admin.Domain.Dict;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace BeaverX.Admin.Application.Dict;
@@ -28,8 +27,7 @@ public class DictDataSeeder : IScopedDependency, IDataSeeder
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
-        var menuTypeDict = await _dictTypeRepository.GetQueryable()
-          .FirstOrDefaultAsync(x => x.Code == MenuTypeDictCode, cancellationToken);
+        var menuTypeDict = await _dictTypeRepository.FindAsync(x => x.Code == MenuTypeDictCode, cancellationToken);
 
         if (menuTypeDict == null)
         {
@@ -80,8 +78,7 @@ public class DictDataSeeder : IScopedDependency, IDataSeeder
 
     private async Task EnsureWorkTicketStatusDictAsync(CancellationToken cancellationToken)
     {
-        var dictType = await _dictTypeRepository.GetQueryable()
-            .FirstOrDefaultAsync(x => x.Code == WorkTicketStatusDictCode, cancellationToken);
+        var dictType = await _dictTypeRepository.FindAsync(x => x.Code == WorkTicketStatusDictCode, cancellationToken);
 
         if (dictType == null)
         {

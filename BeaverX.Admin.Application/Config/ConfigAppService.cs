@@ -5,9 +5,10 @@ using BeaverX.Admin.Application.Contracts.Config.Dtos;
 using BeaverX.Admin.Application.Contracts.Rbac.Dtos;
 using BeaverX.Admin.Application.Rbac;
 using BeaverX.Admin.Domain.Config;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Config;
 
@@ -16,69 +17,74 @@ public class ConfigAppService : IConfigAppService, IScopedDependency
     private readonly IRepository<SysConfig> _configRepository;
     private readonly ICacheService _cache;
     private readonly AppCacheInvalidator _cacheInvalidator;
+    private readonly MooSqlSession _session;
 
     public ConfigAppService(
         IRepository<SysConfig> configRepository,
         ICacheService cache,
-        AppCacheInvalidator cacheInvalidator)
+        AppCacheInvalidator cacheInvalidator,
+        MooSqlSession session)
     {
         _configRepository = configRepository;
         _cache = cache;
         _cacheInvalidator = cacheInvalidator;
+        _session = session;
     }
 
-    public async Task<PagedResultDto<ConfigDto>> GetListAsync(
+    public Task<PagedResultDto<ConfigDto>> GetListAsync(
         ConfigQueryDto input,
         CancellationToken cancellationToken = default)
     {
-        var query = _configRepository.GetQueryable().AsQueryable();
+        cancellationToken.ThrowIfCancellationRequested();
+        var keyword = input.Keyword?.Trim();
+        var group = input.Group?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(input.Keyword))
+        var page = _session.GetRepository<SysConfig>().GetPageList(input.PageSize, input.Page, (c, x) =>
         {
-            var keyword = input.Keyword.Trim();
-            query = query.Where(x =>
-                x.Key.Contains(keyword) ||
-                x.Label.Contains(keyword) ||
-                x.Value.Contains(keyword));
-        }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                c.sinkOR()
+                    .whereLike(() => x.Key, keyword)
+                    .whereLike(() => x.Label, keyword)
+                    .whereLike(() => x.Value, keyword)
+                    .rise();
+            }
 
-        if (!string.IsNullOrWhiteSpace(input.Group))
+            if (!string.IsNullOrWhiteSpace(group))
+            {
+                c.where(() => x.Group!, group);
+            }
+
+            if (input.IsEnabled.HasValue)
+            {
+                c.where(() => x.IsEnabled, input.IsEnabled.Value);
+            }
+
+            c.orderBy(() => x.Group!)
+                .orderBy(() => x.Sort)
+                .orderByDesc(() => x.CreationTime);
+        });
+
+        return Task.FromResult(new PagedResultDto<ConfigDto>
         {
-            var group = input.Group.Trim();
-            query = query.Where(x => x.Group == group);
-        }
-
-        if (input.IsEnabled.HasValue)
-        {
-            query = query.Where(x => x.IsEnabled == input.IsEnabled.Value);
-        }
-
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-            .OrderBy(x => x.Group)
-            .ThenBy(x => x.Sort)
-            .ThenByDescending(x => x.CreationTime)
-            .Skip(skip)
-            .Take(take)
-            .ToListAsync(cancellationToken);
-
-        return new PagedResultDto<ConfigDto>
-        {
-            Total = total,
-            Items = items.Select(ToDto).ToList()
-        };
+            Total = page.Total,
+            Items = page.Items.Select(ToDto).ToList()
+        });
     }
 
     public Task<List<string>> GetGroupsAsync(CancellationToken cancellationToken = default) =>
         _cache.GetOrSetAsync(
             CacheKeys.ConfigGroups,
-            async ct => await _configRepository.GetQueryable()
-                .Where(x => x.Group != null && x.Group != string.Empty)
-                .Select(x => x.Group!)
-                .Distinct()
-                .OrderBy(x => x)
-                .ToListAsync(ct),
+            async ct =>
+            {
+                var items = await _configRepository.GetListAsync(ct);
+                return items
+                    .Where(x => x.Group != null && x.Group != string.Empty)
+                    .Select(x => x.Group!)
+                    .Distinct()
+                    .OrderBy(x => x)
+                    .ToList();
+            },
             CacheDurations.Config,
             cancellationToken);
 
@@ -100,9 +106,7 @@ public class ConfigAppService : IConfigAppService, IScopedDependency
             CacheKeys.ConfigByKey(normalizedKey),
             async ct =>
             {
-                var entity = await _configRepository.GetQueryable()
-                    .FirstOrDefaultAsync(x => x.Key == normalizedKey, ct);
-
+                var entity = await _configRepository.FindAsync(x => x.Key == normalizedKey, ct);
                 return entity == null ? null : ToDto(entity);
             },
             CacheDurations.Config,

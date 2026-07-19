@@ -6,7 +6,6 @@ using BeaverX.Admin.Domain.Rbac;
 using BeaverX.Admin.Domain.Shared.Messaging;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 
 namespace BeaverX.Admin.Application.Messages;
 
@@ -107,10 +106,8 @@ public class SiteMessageAdminAppService : ISiteMessageAdminAppService, IScopedDe
     {
         if (input.SendToAll)
         {
-            return await _userRepository.GetQueryable()
-                .Where(x => x.IsEnabled)
-                .Select(x => x.Id)
-                .ToListAsync(cancellationToken);
+            var users = await _userRepository.GetListAsync(x => x.IsEnabled, cancellationToken);
+            return users.Select(x => x.Id).ToList();
         }
 
         var userId = input.UserId!.Value;

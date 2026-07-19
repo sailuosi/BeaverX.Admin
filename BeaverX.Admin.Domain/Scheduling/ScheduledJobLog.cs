@@ -1,8 +1,10 @@
-using BeaverX.Admin.Domain.Shared.Scheduling;
+﻿using BeaverX.Admin.Domain.Shared.Scheduling;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Scheduling;
 
+[SooTable("sys_scheduled_job_logs")]
 public class ScheduledJobLog : CreationAuditedEntity
 {
     public long JobId { get; set; }

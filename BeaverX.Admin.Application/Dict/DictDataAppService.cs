@@ -5,7 +5,6 @@ using BeaverX.Admin.Application.Contracts.Dict.Dtos;
 using BeaverX.Admin.Domain.Dict;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 
 namespace BeaverX.Admin.Application.Dict;
 
@@ -32,40 +31,36 @@ public class DictDataAppService : IDictDataAppService, IScopedDependency
         DictDataQueryDto input,
         CancellationToken cancellationToken = default)
     {
-        var query = _dictDataRepository.GetQueryable()
-            .Include(x => x.DictType)
-            .AsQueryable();
-
-        if (input.DictTypeId.HasValue)
-        {
-            query = query.Where(x => x.DictTypeId == input.DictTypeId.Value);
-        }
-
-        if (!string.IsNullOrWhiteSpace(input.TypeCode))
+        long? dictTypeId = input.DictTypeId;
+        if (!dictTypeId.HasValue && !string.IsNullOrWhiteSpace(input.TypeCode))
         {
             var typeCode = input.TypeCode.Trim();
-            query = query.Where(x => x.DictType.Code == typeCode);
+            var dictType = await _dictTypeRepository.FindAsync(x => x.Code == typeCode, cancellationToken);
+            if (dictType == null)
+            {
+                return [];
+            }
+
+            dictTypeId = dictType.Id;
         }
 
-        if (!string.IsNullOrWhiteSpace(input.Keyword))
-        {
-            var keyword = input.Keyword.Trim();
-            query = query.Where(x =>
-                x.Label.Contains(keyword) ||
-                x.Value.Contains(keyword));
-        }
+        var keyword = input.Keyword?.Trim();
+        var items = await _dictDataRepository.GetListAsync(
+            x =>
+                (!dictTypeId.HasValue || x.DictTypeId == dictTypeId.Value) &&
+                (string.IsNullOrWhiteSpace(keyword) ||
+                 x.Label.Contains(keyword) ||
+                 x.Value.Contains(keyword)) &&
+                (!input.IsEnabled.HasValue || x.IsEnabled == input.IsEnabled.Value),
+            cancellationToken);
 
-        if (input.IsEnabled.HasValue)
-        {
-            query = query.Where(x => x.IsEnabled == input.IsEnabled.Value);
-        }
+        await PopulateDictTypesAsync(items, cancellationToken);
 
-        var items = await query
+        return items
             .OrderBy(x => x.Sort)
             .ThenByDescending(x => x.CreationTime)
-            .ToListAsync(cancellationToken);
-
-        return items.Select(DictMapper.ToDictDataDto).ToList();
+            .Select(DictMapper.ToDictDataDto)
+            .ToList();
     }
 
     public Task<List<DictOptionDto>> GetOptionsByTypeCodeAsync(
@@ -80,18 +75,29 @@ public class DictDataAppService : IDictDataAppService, IScopedDependency
         var code = typeCode.Trim();
         return _cache.GetOrSetAsync(
             CacheKeys.DictOptions(code),
-            async ct => await _dictDataRepository.GetQueryable()
-                .Include(x => x.DictType)
-                .Where(x => x.DictType.Code == code && x.IsEnabled && x.DictType.IsEnabled)
-                .OrderBy(x => x.Sort)
-                .ThenBy(x => x.Id)
-                .Select(x => new DictOptionDto
+            async ct =>
+            {
+                var dictType = await _dictTypeRepository.FindAsync(x => x.Code == code, ct);
+                if (dictType == null || !dictType.IsEnabled)
                 {
-                    Label = x.Label,
-                    Value = x.Value,
-                    ListClass = x.ListClass
-                })
-                .ToListAsync(ct),
+                    return [];
+                }
+
+                var items = await _dictDataRepository.GetListAsync(
+                    x => x.DictTypeId == dictType.Id && x.IsEnabled,
+                    ct);
+
+                return items
+                    .OrderBy(x => x.Sort)
+                    .ThenBy(x => x.Id)
+                    .Select(x => new DictOptionDto
+                    {
+                        Label = x.Label,
+                        Value = x.Value,
+                        ListClass = x.ListClass
+                    })
+                    .ToList();
+            },
             CacheDurations.Dict,
             cancellationToken);
     }
@@ -213,15 +219,33 @@ public class DictDataAppService : IDictDataAppService, IScopedDependency
 
     private async Task<DictData> FindWithTypeAsync(long id, CancellationToken cancellationToken)
     {
-        var entity = await _dictDataRepository.GetQueryable()
-            .Include(x => x.DictType)
-            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-
+        var entity = await _dictDataRepository.FindAsync(x => x.Id == id, cancellationToken);
         if (entity == null)
         {
             throw new BusinessException($"字典数据不存在: {id}");
         }
 
+        await PopulateDictTypesAsync([entity], cancellationToken);
         return entity;
+    }
+
+    private async Task PopulateDictTypesAsync(IReadOnlyList<DictData> items, CancellationToken cancellationToken)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var typeIds = items.Select(x => x.DictTypeId).Distinct().ToList();
+        var types = await _dictTypeRepository.GetListAsync(x => typeIds.Contains(x.Id), cancellationToken);
+        var typeMap = types.ToDictionary(x => x.Id);
+
+        foreach (var item in items)
+        {
+            if (typeMap.TryGetValue(item.DictTypeId, out var dictType))
+            {
+                item.DictType = dictType;
+            }
+        }
     }
 }

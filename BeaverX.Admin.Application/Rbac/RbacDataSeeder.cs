@@ -4,7 +4,6 @@ using BeaverX.Admin.Domain.Rbac;
 using BeaverX.Admin.Domain.Shared.Rbac;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace BeaverX.Admin.Application.Rbac;
@@ -48,8 +47,9 @@ public class RbacDataSeeder : IScopedDependency, IDataSeeder
         List<long> newMenuIds,
         CancellationToken cancellationToken)
     {
-        var role = await _roleRepository.GetQueryable()
-            .FirstOrDefaultAsync(x => x.Code == RbacPermissionCodes.SuperAdmin, cancellationToken);
+        var role = await _roleRepository.FindAsync(
+            x => x.Code == RbacPermissionCodes.SuperAdmin,
+            cancellationToken);
 
         if (role == null)
         {
@@ -65,10 +65,9 @@ public class RbacDataSeeder : IScopedDependency, IDataSeeder
             };
             await _roleRepository.InsertAsync(role, cancellationToken: cancellationToken);
 
-            var allMenuIds = await _menuRepository.GetQueryable()
-                .AsNoTracking()
+            var allMenuIds = (await _menuRepository.GetListAsync(cancellationToken))
                 .Select(x => x.Id)
-                .ToListAsync(cancellationToken);
+                .ToList();
             await InsertRoleMenusIfMissingAsync(role.Id, allMenuIds, cancellationToken);
             return role;
         }
@@ -83,8 +82,7 @@ public class RbacDataSeeder : IScopedDependency, IDataSeeder
 
     private async Task EnsureAdminUserAsync(Role adminRole, CancellationToken cancellationToken)
     {
-        var adminUser = await _userRepository.GetQueryable()
-            .FirstOrDefaultAsync(x => x.UserName == "admin", cancellationToken);
+        var adminUser = await _userRepository.FindAsync(x => x.UserName == "admin", cancellationToken);
 
         if (adminUser == null)
         {
@@ -126,11 +124,11 @@ public class RbacDataSeeder : IScopedDependency, IDataSeeder
             return;
         }
 
-        var existingMenuIds = await _roleMenuRepository.GetQueryable()
-            .AsNoTracking()
-            .Where(x => x.RoleId == roleId && menuIdList.Contains(x.MenuId))
+        var existingMenuIds = (await _roleMenuRepository.GetListAsync(
+                x => x.RoleId == roleId && menuIdList.Contains(x.MenuId),
+                cancellationToken))
             .Select(x => x.MenuId)
-            .ToListAsync(cancellationToken);
+            .ToList();
 
         var missing = menuIdList
             .Where(menuId => !existingMenuIds.Contains(menuId))
@@ -169,11 +167,10 @@ public class RbacDataSeeder : IScopedDependency, IDataSeeder
     private async Task<(long DirectoryId, List<long> NewMenuIds)> EnsureSystemDirectoryAsync(
         CancellationToken cancellationToken)
     {
-        var existingId = await _menuRepository.GetQueryable()
-            .AsNoTracking()
-            .Where(x => x.Path == "/system" && x.MenuType == MenuType.Directory)
-            .Select(x => x.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+        var existing = await _menuRepository.FindAsync(
+            x => x.Path == "/system" && x.MenuType == MenuType.Directory,
+            cancellationToken);
+        var existingId = existing?.Id ?? 0;
 
         if (existingId > 0)
         {
@@ -426,10 +423,9 @@ public class RbacDataSeeder : IScopedDependency, IDataSeeder
     {
         var newMenuIds = new List<long>();
 
-        var page = await _menuRepository.GetQueryable()
-            .FirstOrDefaultAsync(
-                x => x.Perms == RbacPermissionCodes.System.OnlineUser.List,
-                cancellationToken);
+        var page = await _menuRepository.FindAsync(
+            x => x.Perms == RbacPermissionCodes.System.OnlineUser.List,
+            cancellationToken);
 
         if (page == null)
         {
@@ -483,11 +479,10 @@ public class RbacDataSeeder : IScopedDependency, IDataSeeder
     private async Task<(long DirectoryId, List<long> NewMenuIds)> EnsurePaymentDirectoryAsync(
         CancellationToken cancellationToken)
     {
-        var existingId = await _menuRepository.GetQueryable()
-            .AsNoTracking()
-            .Where(x => x.Path == "/payment" && x.MenuType == MenuType.Directory)
-            .Select(x => x.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+        var existing = await _menuRepository.FindAsync(
+            x => x.Path == "/payment" && x.MenuType == MenuType.Directory,
+            cancellationToken);
+        var existingId = existing?.Id ?? 0;
 
         if (existingId > 0)
         {
@@ -621,11 +616,10 @@ public class RbacDataSeeder : IScopedDependency, IDataSeeder
     private async Task<(long DirectoryId, List<long> NewMenuIds)> EnsureTicketDirectoryAsync(
         CancellationToken cancellationToken)
     {
-        var existingId = await _menuRepository.GetQueryable()
-            .AsNoTracking()
-            .Where(x => x.Path == "/ticket" && x.MenuType == MenuType.Directory)
-            .Select(x => x.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+        var existing = await _menuRepository.FindAsync(
+            x => x.Path == "/ticket" && x.MenuType == MenuType.Directory,
+            cancellationToken);
+        var existingId = existing?.Id ?? 0;
 
         if (existingId > 0)
         {

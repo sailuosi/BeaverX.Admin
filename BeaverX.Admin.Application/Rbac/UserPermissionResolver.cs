@@ -5,30 +5,29 @@ using BeaverX.Admin.Domain.Rbac;
 using BeaverX.Admin.Domain.Shared.Rbac;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 
 namespace BeaverX.Admin.Application.Rbac;
 
 public class UserPermissionResolver : IUserPermissionResolver, IScopedDependency
 {
-    private readonly IRepository<User> _userRepository;
     private readonly IRepository<Menu> _menuRepository;
     private readonly MenuCacheService _menuCacheService;
     private readonly ICacheService _cache;
     private readonly AppCacheInvalidator _cacheInvalidator;
+    private readonly UserAccessLoader _userAccessLoader;
 
     public UserPermissionResolver(
-        IRepository<User> userRepository,
         IRepository<Menu> menuRepository,
         MenuCacheService menuCacheService,
         ICacheService cache,
-        AppCacheInvalidator cacheInvalidator)
+        AppCacheInvalidator cacheInvalidator,
+        UserAccessLoader userAccessLoader)
     {
-        _userRepository = userRepository;
         _menuRepository = menuRepository;
         _menuCacheService = menuCacheService;
         _cache = cache;
         _cacheInvalidator = cacheInvalidator;
+        _userAccessLoader = userAccessLoader;
     }
 
     public async Task<IReadOnlyCollection<string>> GetPermissionsAsync(
@@ -49,11 +48,7 @@ public class UserPermissionResolver : IUserPermissionResolver, IScopedDependency
         long userId,
         CancellationToken cancellationToken)
     {
-        var user = await _userRepository.GetQueryable()
-            .Include(x => x.UserRoles)
-            .ThenInclude(x => x.Role)
-            .ThenInclude(x => x.RoleMenus)
-            .FirstOrDefaultAsync(x => x.Id == userId, cancellationToken);
+        var user = await _userAccessLoader.FindByIdAsync(userId, cancellationToken);
 
         if (user == null || !user.IsEnabled)
         {
@@ -74,8 +69,9 @@ public class UserPermissionResolver : IUserPermissionResolver, IScopedDependency
             return RbacMenuHelper.CollectPerms(allMenus);
         }
 
-        var roleMenuIds = user.UserRoles
-            .SelectMany(x => x.Role.RoleMenus)
+        var roleMenuIds = (user.UserRoles ?? [])
+            .Where(x => x.Role != null)
+            .SelectMany(x => x.Role.RoleMenus ?? [])
             .Select(x => x.MenuId)
             .ToHashSet();
 
@@ -89,8 +85,8 @@ public class UserPermissionResolver : IUserPermissionResolver, IScopedDependency
     }
 
     private static List<string> GetRoleCodes(User user) =>
-        user.UserRoles
-            .Where(x => x.Role.IsEnabled)
+        (user.UserRoles ?? [])
+            .Where(x => x.Role is { IsEnabled: true })
             .Select(x => x.Role.Code)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

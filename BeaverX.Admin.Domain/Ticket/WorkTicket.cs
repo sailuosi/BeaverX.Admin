@@ -1,8 +1,10 @@
-using BeaverX.Admin.Domain.Shared.Ticket;
+﻿using BeaverX.Admin.Domain.Shared.Ticket;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Ticket;
 
+[SooTable("biz_work_tickets")]
 public class WorkTicket : FullAuditedEntity
 {
     public string TicketNo { get; set; } = null!;

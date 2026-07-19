@@ -9,7 +9,6 @@ using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
 using BeaverX.Domain.Uow;
 using BeaverX.Domain.Users;
-using Microsoft.EntityFrameworkCore;
 
 namespace BeaverX.Admin.Application.Rbac;
 
@@ -25,6 +24,7 @@ public class AuthAppService : IAuthAppService, IScopedDependency
     private readonly AppCacheInvalidator _cacheInvalidator;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUser _currentUser;
+    private readonly UserAccessLoader _userAccessLoader;
 
     public AuthAppService(
         IRepository<User> userRepository,
@@ -36,7 +36,8 @@ public class AuthAppService : IAuthAppService, IScopedDependency
         ICacheService cache,
         AppCacheInvalidator cacheInvalidator,
         IUnitOfWork unitOfWork,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        UserAccessLoader userAccessLoader)
     {
         _userRepository = userRepository;
         _jwtTokenService = jwtTokenService;
@@ -48,11 +49,12 @@ public class AuthAppService : IAuthAppService, IScopedDependency
         _cacheInvalidator = cacheInvalidator;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
+        _userAccessLoader = userAccessLoader;
     }
 
     public async Task<LoginResultDto> LoginAsync(LoginDto input, CancellationToken cancellationToken = default)
     {
-        var user = await LoadUserWithAccessAsync(input.UserName.Trim(), cancellationToken);
+        var user = await _userAccessLoader.FindByUserNameAsync(input.UserName.Trim(), cancellationToken);
 
         if (user == null || !user.IsEnabled || !_passwordHasher.Verify(input.Password, user.PasswordHash))
         {
@@ -92,7 +94,7 @@ public class AuthAppService : IAuthAppService, IScopedDependency
                 throw new BusinessException("刷新令牌无效、已过期或已被使用");
             }
 
-            var user = await LoadUserWithAccessByIdAsync(userId.Value, ct)
+            var user = await _userAccessLoader.FindByIdAsync(userId.Value, ct)
                 ?? throw new BusinessException("用户不存在");
 
             if (!user.IsEnabled)
@@ -122,7 +124,7 @@ public class AuthAppService : IAuthAppService, IScopedDependency
     public async Task<UserProfileDto> GetProfileAsync(CancellationToken cancellationToken = default)
     {
         var userId = _currentUser.Id ?? throw new BusinessException("未登录");
-        var user = await LoadUserWithAccessByIdAsync(userId, cancellationToken)
+        var user = await _userAccessLoader.FindByIdAsync(userId, cancellationToken)
             ?? throw new BusinessException("用户不存在");
 
         var roles = GetRoleCodes(user);
@@ -187,7 +189,7 @@ public class AuthAppService : IAuthAppService, IScopedDependency
     public async Task<List<MenuDto>> GetCurrentUserMenusAsync(CancellationToken cancellationToken = default)
     {
         var userId = _currentUser.Id ?? throw new BusinessException("未登录");
-        var user = await LoadUserWithAccessByIdAsync(userId, cancellationToken)
+        var user = await _userAccessLoader.FindByIdAsync(userId, cancellationToken)
             ?? throw new BusinessException("用户不存在");
 
         if (!user.IsEnabled)
@@ -210,8 +212,9 @@ public class AuthAppService : IAuthAppService, IScopedDependency
         var roles = GetRoleCodes(user);
         var isSuperAdmin = IsSuperAdmin(roles);
         var allMenus = await _menuCacheService.GetAllMenusAsync(cancellationToken);
-        var roleMenuIds = user.UserRoles
-            .SelectMany(x => x.Role.RoleMenus)
+        var roleMenuIds = (user.UserRoles ?? [])
+            .Where(x => x.Role != null)
+            .SelectMany(x => x.Role.RoleMenus ?? [])
             .Select(x => x.MenuId)
             .ToHashSet();
 
@@ -220,27 +223,9 @@ public class AuthAppService : IAuthAppService, IScopedDependency
         return RbacMenuHelper.ToRouterTree(dtos);
     }
 
-    private async Task<User?> LoadUserWithAccessAsync(string userName, CancellationToken cancellationToken)
-    {
-        return await _userRepository.GetQueryable()
-            .Include(x => x.UserRoles)
-            .ThenInclude(x => x.Role)
-            .ThenInclude(x => x.RoleMenus)
-            .FirstOrDefaultAsync(x => x.UserName == userName, cancellationToken);
-    }
-
-    private async Task<User?> LoadUserWithAccessByIdAsync(long userId, CancellationToken cancellationToken)
-    {
-        return await _userRepository.GetQueryable()
-            .Include(x => x.UserRoles)
-            .ThenInclude(x => x.Role)
-            .ThenInclude(x => x.RoleMenus)
-            .FirstOrDefaultAsync(x => x.Id == userId, cancellationToken);
-    }
-
     private static List<string> GetRoleCodes(User user) =>
-        user.UserRoles
-            .Where(x => x.Role.IsEnabled)
+        (user.UserRoles ?? [])
+            .Where(x => x.Role is { IsEnabled: true })
             .Select(x => x.Role.Code)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

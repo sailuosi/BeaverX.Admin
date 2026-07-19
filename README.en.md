@@ -19,7 +19,7 @@ ASP.NET Core admin API built on the modular [BeaverX](https://www.nuget.org/pack
 |----------|------------|
 | Runtime | .NET 10 |
 | Web | ASP.NET Core + BeaverX.WebMvc |
-| ORM | Entity Framework Core + **PostgreSQL** (`master`) / **MySQL** (`master-mysql`); SqlSugar + **PostgreSQL** (`sqlsugar`) / **MySQL** (`sqlsugar-mysql`) |
+| ORM | Entity Framework Core + **PostgreSQL** (`master`) / **MySQL** (`master-mysql`); SqlSugar + **PostgreSQL** (`sqlsugar`) / **MySQL** (`sqlsugar-mysql`); **mooSQL** + **PostgreSQL** (`moosql`) |
 | Auth | JWT Bearer + Refresh Token |
 | Logging | Serilog (console + local files) |
 | Object storage | MinIO (optional) |
@@ -27,11 +27,11 @@ ASP.NET Core admin API built on the modular [BeaverX](https://www.nuget.org/pack
 ## Requirements
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- **PostgreSQL 14+** (`master` / `sqlsugar`) or **MySQL 8+** (`master-mysql` / `sqlsugar-mysql`—see below)
+- **PostgreSQL 14+** (`master` / `sqlsugar` / `moosql`) or **MySQL 8+** (`master-mysql` / `sqlsugar-mysql`—see below)
 - (Optional) MinIO for file uploads
 - Frontend: [beaverx-vue-admin](https://github.com/hdonghua/beaverx-vue-admin)
 
-## Database Choice (EF Core / SqlSugar)
+## Database Choice (EF Core / SqlSugar / mooSQL)
 
 The backend uses **Git branches** for ORM / database drivers. **No frontend changes** are required.
 
@@ -41,6 +41,7 @@ The backend uses **Git branches** for ORM / database drivers. **No frontend chan
 | `master-mysql` | EF Core + MySQL 8+ | MySQL variant—switch branch manually |
 | `sqlsugar` | **SqlSugar** + PostgreSQL | CodeFirst auto-syncs tables; **create an empty database first**; change `DbType` for other DBs |
 | `sqlsugar-mysql` | **SqlSugar** + MySQL 8+ | SqlSugar MySQL preset; also requires an empty database first |
+| `moosql` | **mooSQL** + PostgreSQL | `BeaverX.Admin.MooSql`; DEBUG `createAuto` schema sync; **create an empty database first** |
 
 ### Switch to MySQL (`master-mysql`)
 
@@ -105,6 +106,38 @@ Summary of differences:
 
 ```bash
 # Create empty DB beaverx-admin first, then:
+dotnet run --project BeaverX.Admin.Http.Host
+```
+
+### Switch to mooSQL (`moosql`)
+
+```bash
+git fetch origin
+git checkout moosql
+```
+
+Edit `BeaverX.Admin.Http.Host/appsettings.Development.json` (PostgreSQL connection string, same format as `master`):
+
+```json
+{
+  "ConnectionStrings": {
+    "Default": "Host=localhost;Port=5432;Database=beaverx-admin;Username=postgres;Password=your_password"
+  }
+}
+```
+
+> **Create the database manually first.** Hangfire connects on startup. Under **DEBUG**, mooSQL runs `createAuto` to create/alter business tables. **Release** does not auto-create tables.
+>
+> Local NuGet: root `nuget.config` points at the local `mooSQL.Ext` package feed (or configure an equivalent source).
+
+Summary:
+
+- ORM: mooSQL (`mooSQL.Ext`) + `BeaverX.Admin.MooSql` (`IRepository` / `IUnitOfWork` adapters)
+- Database: create an empty database manually
+- Tables: DEBUG `MooSqlSchemaSync`; no EF migrations
+- Hangfire / CAP: same business connection string (PostgreSQL)
+
+```bash
 dotnet run --project BeaverX.Admin.Http.Host
 ```
 
@@ -211,9 +244,9 @@ BeaverX.Admin/
 ├── BeaverX.Admin.Infrastructure/        # MinIO, CAP, JWT signing, password hashing
 ├── BeaverX.Admin.Application/           # AppServices, seeders, orchestration
 ├── BeaverX.Admin.Application.Contracts/ # DTOs, IAppService, infrastructure interfaces
-├── BeaverX.Admin.Domain/                # Entities, IDataSeeder
+├── BeaverX.Admin.Domain/                # Entities, IDataSeeder (`[SooTable]` on this branch)
 ├── BeaverX.Admin.Domain.Shared/         # Permission codes, enums
-└── BeaverX.Admin.EntityFrameworkCore/   # DbContext, migrations
+└── BeaverX.Admin.MooSql/                # mooSQL adapters (this branch); other branches use EntityFrameworkCore / SqlSugar
 ```
 
 ### Layer Responsibilities
@@ -225,7 +258,7 @@ BeaverX.Admin/
 | Application.Contracts | Public contracts | `IConfigAppService`, `IBlobStorage`, `IJwtTokenService` |
 | Application | Business logic | `ConfigAppService`, `ExportTaskMessageService` |
 | Infrastructure | Technical implementations | `MinioBlobStorage`, `JwtTokenService`, `ExportTaskCapSubscriber` |
-| EntityFrameworkCore | Persistence | `AdminDbContext`, migrations |
+| MooSql (this branch) | Persistence | `BeaverXAdminMooSqlModule`, `MooRepository`, DEBUG schema sync |
 | Http.Api | HTTP adapters | `ConfigController` |
 | Http.Host | Composition root, middleware | JWT Bearer, CORS, module registration |
 

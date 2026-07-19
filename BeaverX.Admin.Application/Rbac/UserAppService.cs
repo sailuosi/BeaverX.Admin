@@ -3,10 +3,11 @@ using BeaverX.Admin.Application.Contracts.Rbac;
 using BeaverX.Admin.Application.Contracts.Rbac.Dtos;
 using BeaverX.Admin.Application.Realtime;
 using BeaverX.Admin.Domain.Rbac;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
 using BeaverX.Domain.Uow;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Rbac;
 
@@ -20,6 +21,8 @@ public class UserAppService : IUserAppService, IScopedDependency
     private readonly AppCacheInvalidator _cacheInvalidator;
     private readonly RefreshTokenService _refreshTokenService;
     private readonly RealtimePublisher _realtimePublisher;
+    private readonly UserAccessLoader _userAccessLoader;
+    private readonly MooSqlSession _session;
 
     public UserAppService(
         IRepository<User> userRepository,
@@ -29,7 +32,9 @@ public class UserAppService : IUserAppService, IScopedDependency
         IPasswordHasher passwordHasher,
         AppCacheInvalidator cacheInvalidator,
         RefreshTokenService refreshTokenService,
-        RealtimePublisher realtimePublisher)
+        RealtimePublisher realtimePublisher,
+        UserAccessLoader userAccessLoader,
+        MooSqlSession session)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
@@ -39,41 +44,40 @@ public class UserAppService : IUserAppService, IScopedDependency
         _cacheInvalidator = cacheInvalidator;
         _refreshTokenService = refreshTokenService;
         _realtimePublisher = realtimePublisher;
+        _userAccessLoader = userAccessLoader;
+        _session = session;
     }
 
     public async Task<PagedResultDto<UserDto>> GetListAsync(UserQueryDto input, CancellationToken cancellationToken = default)
     {
-        var query = _userRepository.GetQueryable()
-            .Include(x => x.UserRoles)
-            .ThenInclude(x => x.Role)
-            .AsQueryable();
+        cancellationToken.ThrowIfCancellationRequested();
+        var keyword = input.Keyword?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(input.Keyword))
+        var page = _session.GetRepository<User>().GetPageList(input.PageSize, input.Page, (c, u) =>
         {
-            var keyword = input.Keyword.Trim();
-            query = query.Where(x =>
-                x.UserName.Contains(keyword) ||
-                (x.NickName != null && x.NickName.Contains(keyword)) ||
-                (x.Email != null && x.Email.Contains(keyword)));
-        }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                c.sinkOR()
+                    .whereLike(() => u.UserName, keyword)
+                    .whereLike(() => u.NickName!, keyword)
+                    .whereLike(() => u.Email!, keyword)
+                    .rise();
+            }
 
-        if (input.IsEnabled.HasValue)
-        {
-            query = query.Where(x => x.IsEnabled == input.IsEnabled.Value);
-        }
+            if (input.IsEnabled.HasValue)
+            {
+                c.where(() => u.IsEnabled, input.IsEnabled.Value);
+            }
 
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-            .OrderByDescending(x => x.CreationTime)
-            .Skip(skip)
-            .Take(take)
-            .ToListAsync(cancellationToken);
+            c.orderByDesc(() => u.CreationTime);
+        });
+
+        await PopulateUserRolesAsync(page.Items, cancellationToken);
 
         return new PagedResultDto<UserDto>
         {
-            Total = total,
-            Items = items.Select(x => RbacMapper.ToUserDto(x)).ToList()
+            Total = page.Total,
+            Items = page.Items.Select(x => RbacMapper.ToUserDto(x)).ToList()
         };
     }
 
@@ -167,17 +171,62 @@ public class UserAppService : IUserAppService, IScopedDependency
 
     private async Task<User> FindUserWithRolesAsync(long id, CancellationToken cancellationToken)
     {
-        var user = await _userRepository.GetQueryable()
-            .Include(x => x.UserRoles)
-            .ThenInclude(x => x.Role)
-            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-
+        var user = await _userAccessLoader.FindByIdAsync(id, cancellationToken);
         if (user == null)
         {
             throw new BusinessException($"用户不存在: {id}");
         }
 
         return user;
+    }
+
+    private async Task PopulateUserRolesAsync(IEnumerable<User> users, CancellationToken cancellationToken)
+    {
+        var userList = users as IReadOnlyList<User> ?? users.ToList();
+        if (userList.Count == 0)
+        {
+            return;
+        }
+
+        var userIds = userList.Select(x => x.Id).ToList();
+        var userRoles = await _userRoleRepository.GetListAsync(x => userIds.Contains(x.UserId), cancellationToken);
+        if (userRoles.Count == 0)
+        {
+            foreach (var user in userList)
+            {
+                user.UserRoles = [];
+            }
+
+            return;
+        }
+
+        var roleIds = userRoles.Select(x => x.RoleId).Distinct().ToList();
+        var roles = await _roleRepository.GetListAsync(x => roleIds.Contains(x.Id), cancellationToken);
+        var roleMap = roles.ToDictionary(x => x.Id);
+
+        var rolesByUser = userRoles
+            .GroupBy(x => x.UserId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        foreach (var user in userList)
+        {
+            if (!rolesByUser.TryGetValue(user.Id, out var links))
+            {
+                user.UserRoles = [];
+                continue;
+            }
+
+            foreach (var userRole in links)
+            {
+                userRole.User = user;
+                if (roleMap.TryGetValue(userRole.RoleId, out var role))
+                {
+                    userRole.Role = role;
+                }
+            }
+
+            user.UserRoles = links.Where(x => x.Role != null).ToList();
+        }
     }
 
     private async Task ReplaceUserRolesAsync(long userId, IEnumerable<long> roleIds, CancellationToken cancellationToken)

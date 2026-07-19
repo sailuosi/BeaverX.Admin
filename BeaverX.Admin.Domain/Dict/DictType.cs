@@ -1,7 +1,9 @@
-using BeaverX.Domain.Entities;
+﻿using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Dict;
 
+[SooTable("sys_dict_types")]
 public class DictType : FullAuditedEntity
 {
     public string Code { get; set; } = null!;

@@ -3,65 +3,67 @@ using BeaverX.Admin.Application.Contracts.Payment.Dtos;
 using BeaverX.Admin.Application.Contracts.Rbac.Dtos;
 using BeaverX.Admin.Application.Rbac;
 using BeaverX.Admin.Domain.Payment;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Payment;
 
 public class PaymentChannelAppService : IPaymentChannelAppService, IScopedDependency
 {
     private readonly IRepository<PaymentChannel> _channelRepository;
+    private readonly MooSqlSession _session;
 
-    public PaymentChannelAppService(IRepository<PaymentChannel> channelRepository)
+    public PaymentChannelAppService(
+        IRepository<PaymentChannel> channelRepository,
+        MooSqlSession session)
     {
         _channelRepository = channelRepository;
+        _session = session;
     }
 
-    public async Task<PagedResultDto<PaymentChannelDto>> GetListAsync(
+    public Task<PagedResultDto<PaymentChannelDto>> GetListAsync(
       PaymentChannelQueryDto input,
       CancellationToken cancellationToken = default)
     {
-        var query = _channelRepository.GetQueryable();
+        cancellationToken.ThrowIfCancellationRequested();
+        var keyword = input.Keyword?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(input.Keyword))
+        var page = _session.GetRepository<PaymentChannel>().GetPageList(input.PageSize, input.Page, (c, ch) =>
         {
-            var keyword = input.Keyword.Trim();
-            query = query.Where(x =>
-              x.ChannelCode.Contains(keyword) ||
-              x.ChannelName.Contains(keyword));
-        }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                c.sinkOR()
+                    .whereLike(() => ch.ChannelCode, keyword)
+                    .whereLike(() => ch.ChannelName, keyword)
+                    .rise();
+            }
 
-        if (input.IsEnabled.HasValue)
+            if (input.IsEnabled.HasValue)
+            {
+                c.where(() => ch.IsEnabled, input.IsEnabled.Value);
+            }
+
+            c.orderBy(() => ch.Sort)
+                .orderByDesc(() => ch.CreationTime);
+        });
+
+        return Task.FromResult(new PagedResultDto<PaymentChannelDto>
         {
-            query = query.Where(x => x.IsEnabled == input.IsEnabled.Value);
-        }
-
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-          .OrderBy(x => x.Sort)
-          .ThenByDescending(x => x.CreationTime)
-          .Skip(skip)
-          .Take(take)
-          .ToListAsync(cancellationToken);
-
-        return new PagedResultDto<PaymentChannelDto>
-        {
-            Total = total,
-            Items = items.Select(PaymentMapper.ToChannelDto).ToList(),
-        };
+            Total = page.Total,
+            Items = page.Items.Select(PaymentMapper.ToChannelDto).ToList(),
+        });
     }
 
     public async Task<List<PaymentChannelDto>> GetEnabledListAsync(
       CancellationToken cancellationToken = default)
     {
-        var items = await _channelRepository.GetQueryable()
-          .Where(x => x.IsEnabled)
-          .OrderBy(x => x.Sort)
-          .ToListAsync(cancellationToken);
-
-        return items.Select(PaymentMapper.ToChannelDto).ToList();
+        var items = await _channelRepository.GetListAsync(x => x.IsEnabled, cancellationToken);
+        return items
+            .OrderBy(x => x.Sort)
+            .Select(PaymentMapper.ToChannelDto)
+            .ToList();
     }
 
     public async Task<PaymentChannelDto> GetAsync(long id, CancellationToken cancellationToken = default)

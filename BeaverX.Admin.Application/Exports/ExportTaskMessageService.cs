@@ -1,8 +1,10 @@
 using BeaverX.Admin.Domain.Exports;
 using BeaverX.Admin.Domain.Shared.Exports;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
+using mooSQL.linq;
 
 namespace BeaverX.Admin.Application.Exports;
 
@@ -12,10 +14,14 @@ namespace BeaverX.Admin.Application.Exports;
 public class ExportTaskMessageService : IScopedDependency
 {
     private readonly IRepository<ExportTask> _exportTaskRepository;
+    private readonly MooSqlSession _session;
 
-    public ExportTaskMessageService(IRepository<ExportTask> exportTaskRepository)
+    public ExportTaskMessageService(
+        IRepository<ExportTask> exportTaskRepository,
+        MooSqlSession session)
     {
         _exportTaskRepository = exportTaskRepository;
+        _session = session;
     }
 
     public async Task<bool> TryClaimForProcessingAsync(
@@ -38,11 +44,11 @@ public class ExportTaskMessageService : IScopedDependency
             return false;
         }
 
-        var claimed = await _exportTaskRepository.GetQueryable()
+        cancellationToken.ThrowIfCancellationRequested();
+        var claimed = _session.Db.useDbBus<ExportTask>()
             .Where(x => x.Id == taskId && x.Status == ExportTaskStatus.Pending)
-            .ExecuteUpdateAsync(
-                s => s.SetProperty(x => x.Status, ExportTaskStatus.Processing),
-                cancellationToken);
+            .Set(x => x.Status, ExportTaskStatus.Processing)
+            .DoUpdate();
 
         return claimed > 0;
     }
@@ -59,21 +65,26 @@ public class ExportTaskMessageService : IScopedDependency
         await _exportTaskRepository.UpdateAsync(task, cancellationToken: cancellationToken);
     }
 
-    public async Task ResetStuckProcessingAsync(CancellationToken cancellationToken = default)
+    public Task ResetStuckProcessingAsync(CancellationToken cancellationToken = default)
     {
-        await _exportTaskRepository.GetQueryable()
+        cancellationToken.ThrowIfCancellationRequested();
+        _session.Db.useDbBus<ExportTask>()
             .Where(x => x.Status == ExportTaskStatus.Processing)
-            .ExecuteUpdateAsync(
-                s => s.SetProperty(x => x.Status, ExportTaskStatus.Pending),
-                cancellationToken);
+            .Set(x => x.Status, ExportTaskStatus.Pending)
+            .DoUpdate();
+
+        return Task.CompletedTask;
     }
 
     public async Task<List<long>> GetRepublishTaskIdsAsync(CancellationToken cancellationToken = default)
     {
-        return await _exportTaskRepository.GetQueryable()
-            .Where(x => x.Status == ExportTaskStatus.Pending)
+        var items = await _exportTaskRepository.GetListAsync(
+            x => x.Status == ExportTaskStatus.Pending,
+            cancellationToken);
+
+        return items
             .OrderBy(x => x.Id)
             .Select(x => x.Id)
-            .ToListAsync(cancellationToken);
+            .ToList();
     }
 }

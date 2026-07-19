@@ -3,7 +3,6 @@ using BeaverX.Admin.Domain.Payment;
 using BeaverX.Admin.Domain.Shared.Payment;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 
 namespace BeaverX.Admin.Application.Payment;
 
@@ -63,8 +62,7 @@ public class PaymentNotifyAppService : IPaymentNotifyAppService, IScopedDependen
         var orderNo = ExtractAlipayOutTradeNo(context.RawBody);
         if (!string.IsNullOrWhiteSpace(orderNo))
         {
-            var order = await _orderRepository.GetQueryable()
-              .FirstOrDefaultAsync(x => x.OrderNo == orderNo, cancellationToken);
+            var order = await _orderRepository.FindAsync(x => x.OrderNo == orderNo, cancellationToken);
 
             if (order != null && PaymentChannelCodes.IsAlipay(order.ChannelCode))
             {
@@ -74,8 +72,7 @@ public class PaymentNotifyAppService : IPaymentNotifyAppService, IScopedDependen
 
         foreach (var channelCode in new[] { PaymentChannelCodes.AlipayQrcode, PaymentChannelCodes.AlipayAppPay })
         {
-            var channel = await _channelRepository.GetQueryable()
-              .FirstOrDefaultAsync(x => x.ChannelCode == channelCode, cancellationToken);
+            var channel = await _channelRepository.FindAsync(x => x.ChannelCode == channelCode, cancellationToken);
 
             if (channel != null)
             {
@@ -130,8 +127,7 @@ public class PaymentNotifyAppService : IPaymentNotifyAppService, IScopedDependen
 
         if (result.Success && !string.IsNullOrWhiteSpace(result.OrderNo))
         {
-            var order = await _orderRepository.GetQueryable()
-              .FirstOrDefaultAsync(x => x.OrderNo == result.OrderNo, cancellationToken);
+            var order = await _orderRepository.FindAsync(x => x.OrderNo == result.OrderNo, cancellationToken);
 
             if (order != null && order.TryMarkPaidFromNotify())
             {
@@ -172,8 +168,7 @@ public class PaymentNotifyAppService : IPaymentNotifyAppService, IScopedDependen
 
         if (result.Success && !string.IsNullOrWhiteSpace(result.RefundNo))
         {
-            var refund = await _refundRepository.GetQueryable()
-              .FirstOrDefaultAsync(x => x.RefundNo == result.RefundNo, cancellationToken);
+            var refund = await _refundRepository.FindAsync(x => x.RefundNo == result.RefundNo, cancellationToken);
 
             if (refund != null && refund.CanApplyNotifySuccess)
             {
@@ -192,8 +187,7 @@ public class PaymentNotifyAppService : IPaymentNotifyAppService, IScopedDependen
       string channelCode,
       CancellationToken cancellationToken)
     {
-        var channel = await _channelRepository.GetQueryable()
-          .FirstOrDefaultAsync(x => x.ChannelCode == channelCode, cancellationToken);
+        var channel = await _channelRepository.FindAsync(x => x.ChannelCode == channelCode, cancellationToken);
 
         if (channel == null)
         {

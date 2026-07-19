@@ -4,7 +4,6 @@ using BeaverX.Admin.Domain.Config;
 using BeaverX.Admin.Domain.Shared.Exports;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 using MiniExcelLibs;
 
 namespace BeaverX.Admin.Application.Exports.Handlers;
@@ -28,7 +27,8 @@ public class ConfigExportHandler : IExportHandler, IScopedDependency
         string? parametersJson,
         CancellationToken cancellationToken = default)
     {
-        var query = _configRepository.GetQueryable().AsQueryable();
+        string? keyword = null;
+        string? group = null;
 
         if (!string.IsNullOrWhiteSpace(parametersJson))
         {
@@ -36,29 +36,23 @@ public class ConfigExportHandler : IExportHandler, IScopedDependency
                 parametersJson,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
-            if (!string.IsNullOrWhiteSpace(parameters?.Keyword))
-            {
-                var keyword = parameters.Keyword.Trim();
-                query = query.Where(x =>
-                    x.Key.Contains(keyword) ||
-                    x.Label.Contains(keyword) ||
-                    x.Value.Contains(keyword));
-            }
-
-            if (parameters?.Group != null)
-            {
-                if (string.IsNullOrWhiteSpace(parameters.Group))
-                {
-                    query = query.Where(x => x.Group == null || x.Group == string.Empty);
-                }
-                else
-                {
-                    query = query.Where(x => x.Group == parameters.Group.Trim());
-                }
-            }
+            keyword = parameters?.Keyword?.Trim();
+            group = parameters?.Group;
         }
 
-        var rows = await query
+        var items = await _configRepository.GetListAsync(
+            x =>
+                (string.IsNullOrWhiteSpace(keyword) ||
+                 x.Key.Contains(keyword) ||
+                 x.Label.Contains(keyword) ||
+                 x.Value.Contains(keyword)) &&
+                (group == null ||
+                 (string.IsNullOrWhiteSpace(group)
+                     ? x.Group == null || x.Group == string.Empty
+                     : x.Group == group.Trim())),
+            cancellationToken);
+
+        var rows = items
             .OrderBy(x => x.Group)
             .ThenBy(x => x.Sort)
             .Take(MaxRows)
@@ -72,7 +66,7 @@ public class ConfigExportHandler : IExportHandler, IScopedDependency
                 状态 = x.IsEnabled ? "启用" : "禁用",
                 备注 = x.Remark ?? string.Empty
             })
-            .ToListAsync(cancellationToken);
+            .ToList();
 
         var stream = new MemoryStream();
         await stream.SaveAsAsync(rows, cancellationToken: cancellationToken);

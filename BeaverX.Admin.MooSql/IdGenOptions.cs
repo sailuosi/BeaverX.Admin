@@ -1,4 +1,4 @@
-namespace BeaverX.Admin.EntityFrameworkCore;
+namespace BeaverX.Admin.MooSql;
 
 public class IdGenOptions
 {

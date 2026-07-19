@@ -3,57 +3,59 @@ using BeaverX.Admin.Application.Contracts.Payment.Dtos;
 using BeaverX.Admin.Application.Contracts.Rbac.Dtos;
 using BeaverX.Admin.Application.Rbac;
 using BeaverX.Admin.Domain.Payment;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Payment;
 
 public class PaymentRefundAppService : IPaymentRefundAppService, IScopedDependency
 {
     private readonly IRepository<PaymentRefund> _refundRepository;
+    private readonly MooSqlSession _session;
 
-    public PaymentRefundAppService(IRepository<PaymentRefund> refundRepository)
+    public PaymentRefundAppService(
+        IRepository<PaymentRefund> refundRepository,
+        MooSqlSession session)
     {
         _refundRepository = refundRepository;
+        _session = session;
     }
 
-    public async Task<PagedResultDto<PaymentRefundDto>> GetListAsync(
+    public Task<PagedResultDto<PaymentRefundDto>> GetListAsync(
       PaymentRefundQueryDto input,
       CancellationToken cancellationToken = default)
     {
-        var query = _refundRepository.GetQueryable();
+        cancellationToken.ThrowIfCancellationRequested();
+        var orderNo = input.OrderNo?.Trim();
+        var refundNo = input.RefundNo?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(input.OrderNo))
+        var page = _session.GetRepository<PaymentRefund>().GetPageList(input.PageSize, input.Page, (c, r) =>
         {
-            var orderNo = input.OrderNo.Trim();
-            query = query.Where(x => x.OrderNo.Contains(orderNo));
-        }
+            if (!string.IsNullOrWhiteSpace(orderNo))
+            {
+                c.whereLike(() => r.OrderNo, orderNo);
+            }
 
-        if (!string.IsNullOrWhiteSpace(input.RefundNo))
+            if (!string.IsNullOrWhiteSpace(refundNo))
+            {
+                c.whereLike(() => r.RefundNo, refundNo);
+            }
+
+            if (input.Status.HasValue)
+            {
+                c.where(() => r.Status, input.Status.Value);
+            }
+
+            c.orderByDesc(() => r.CreationTime);
+        });
+
+        return Task.FromResult(new PagedResultDto<PaymentRefundDto>
         {
-            var refundNo = input.RefundNo.Trim();
-            query = query.Where(x => x.RefundNo.Contains(refundNo));
-        }
-
-        if (input.Status.HasValue)
-        {
-            query = query.Where(x => x.Status == input.Status.Value);
-        }
-
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-          .OrderByDescending(x => x.CreationTime)
-          .Skip(skip)
-          .Take(take)
-          .ToListAsync(cancellationToken);
-
-        return new PagedResultDto<PaymentRefundDto>
-        {
-            Total = total,
-            Items = items.Select(PaymentMapper.ToRefundDto).ToList(),
-        };
+            Total = page.Total,
+            Items = page.Items.Select(PaymentMapper.ToRefundDto).ToList(),
+        });
     }
 
     public async Task<PaymentRefundDto> GetAsync(long id, CancellationToken cancellationToken = default)

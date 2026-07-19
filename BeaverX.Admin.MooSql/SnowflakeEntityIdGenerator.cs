@@ -1,7 +1,7 @@
 using BeaverX.Domain.IdGeneration;
 using IdGenerator = IdGen.IdGenerator;
 
-namespace BeaverX.Admin.EntityFrameworkCore;
+namespace BeaverX.Admin.MooSql;
 
 public sealed class SnowflakeEntityIdGenerator : IIdGenerator<long>
 {

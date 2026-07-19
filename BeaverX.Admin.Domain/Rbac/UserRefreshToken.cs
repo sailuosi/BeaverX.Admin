@@ -1,7 +1,9 @@
-using BeaverX.Domain.Entities;
+﻿using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Rbac;
 
+[SooTable("sys_user_refresh_tokens")]
 public class UserRefreshToken : FullAuditedEntity
 {
     public long UserId { get; set; }

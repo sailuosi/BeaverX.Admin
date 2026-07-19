@@ -1,10 +1,12 @@
 using BeaverX.Admin.Domain.Shared;
 using BeaverX.Admin.Domain.Shared.Payment;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Payment;
 
 /// <summary>支付渠道配置（密钥、证书等存于 <see cref="ConfigJson"/>）</summary>
+[SooTable("pay_channels")]
 public class PaymentChannel : FullAuditedEntity
 {
     /// <summary>渠道编码，见 <see cref="PaymentChannelCodes"/></summary>
@@ -28,7 +30,7 @@ public class PaymentChannel : FullAuditedEntity
     public string? Remark { get; private set; }
     public int Sort { get; private set; }
 
-    private PaymentChannel()
+    public PaymentChannel()
     {
     }
 

@@ -6,8 +6,6 @@ using BeaverX.Admin.Domain.Messages;
 using BeaverX.Admin.Domain.Shared.Exports;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
-
 namespace BeaverX.Admin.Application.Realtime;
 
 public class RealtimePublisher : IScopedDependency
@@ -112,11 +110,10 @@ public class RealtimePublisher : IScopedDependency
 
     private async Task<int> GetActiveExportCountAsync(long userId, CancellationToken cancellationToken)
     {
-        var count = await _exportTaskRepository.GetQueryable()
-            .LongCountAsync(
-                x => x.UserId == userId &&
-                     (x.Status == ExportTaskStatus.Pending || x.Status == ExportTaskStatus.Processing),
-                cancellationToken);
+        var count = await _exportTaskRepository.GetCountAsync(
+            x => x.UserId == userId &&
+                 (x.Status == ExportTaskStatus.Pending || x.Status == ExportTaskStatus.Processing),
+            cancellationToken);
 
         return (int)count;
     }

@@ -1,8 +1,10 @@
-using BeaverX.Admin.Domain.Rbac;
+﻿using BeaverX.Admin.Domain.Rbac;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Messages;
 
+[SooTable("sys_user_messages")]
 public class UserMessage : CreationAuditedEntity
 {
     public long UserId { get; set; }

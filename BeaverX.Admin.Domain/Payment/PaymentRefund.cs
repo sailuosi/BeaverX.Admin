@@ -1,10 +1,12 @@
 using BeaverX.Admin.Domain.Shared;
 using BeaverX.Admin.Domain.Shared.Payment;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Payment;
 
 /// <summary>退款单</summary>
+[SooTable("pay_refunds")]
 public class PaymentRefund : FullAuditedEntity
 {
     public string RefundNo { get; private set; } = null!;
@@ -27,7 +29,7 @@ public class PaymentRefund : FullAuditedEntity
 
     public PaymentOrder? PaymentOrder { get; private set; }
 
-    private PaymentRefund()
+    public PaymentRefund()
     {
     }
 

@@ -5,9 +5,10 @@ using BeaverX.Admin.Application.Contracts.Scheduling.Dtos;
 using BeaverX.Admin.Application.Rbac;
 using BeaverX.Admin.Domain.Scheduling;
 using BeaverX.Admin.Domain.Shared.Scheduling;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Scheduling;
 
@@ -16,50 +17,51 @@ public class ScheduledJobAppService : IScheduledJobAppService, IScopedDependency
     private readonly IRepository<ScheduledJob> _jobRepository;
     private readonly IRepository<ScheduledJobLog> _logRepository;
     private readonly IHangfireScheduledJobRegistrar _registrar;
+    private readonly MooSqlSession _session;
 
     public ScheduledJobAppService(
         IRepository<ScheduledJob> jobRepository,
         IRepository<ScheduledJobLog> logRepository,
-        IHangfireScheduledJobRegistrar registrar)
+        IHangfireScheduledJobRegistrar registrar,
+        MooSqlSession session)
     {
         _jobRepository = jobRepository;
         _logRepository = logRepository;
         _registrar = registrar;
+        _session = session;
     }
 
-    public async Task<PagedResultDto<ScheduledJobDto>> GetListAsync(
+    public Task<PagedResultDto<ScheduledJobDto>> GetListAsync(
         ScheduledJobQueryDto input,
         CancellationToken cancellationToken = default)
     {
-        var query = _jobRepository.GetQueryable().AsQueryable();
+        cancellationToken.ThrowIfCancellationRequested();
+        var keyword = input.Keyword?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(input.Keyword))
+        var page = _session.GetRepository<ScheduledJob>().GetPageList(input.PageSize, input.Page, (c, j) =>
         {
-            var keyword = input.Keyword.Trim();
-            query = query.Where(x =>
-                x.Name.Contains(keyword) ||
-                x.JobCode.Contains(keyword) ||
-                (x.Description != null && x.Description.Contains(keyword)));
-        }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                c.sinkOR()
+                    .whereLike(() => j.Name, keyword)
+                    .whereLike(() => j.JobCode, keyword)
+                    .whereLike(() => j.Description!, keyword)
+                    .rise();
+            }
 
-        if (input.IsEnabled.HasValue)
+            if (input.IsEnabled.HasValue)
+            {
+                c.where(() => j.IsEnabled, input.IsEnabled.Value);
+            }
+
+            c.orderByDesc(() => j.CreationTime);
+        });
+
+        return Task.FromResult(new PagedResultDto<ScheduledJobDto>
         {
-            query = query.Where(x => x.IsEnabled == input.IsEnabled.Value);
-        }
-
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-            .OrderByDescending(x => x.CreationTime)
-            .Skip(skip)
-            .Take(take)
-            .ToListAsync(cancellationToken);
-
-        return new PagedResultDto<ScheduledJobDto>
-        {
-            Total = total,
-            Items = items.Select(ToDto).ToList()
-        };
+            Total = page.Total,
+            Items = page.Items.Select(ToDto).ToList()
+        });
     }
 
     public async Task<ScheduledJobDto> GetAsync(long id, CancellationToken cancellationToken = default)
@@ -189,23 +191,18 @@ public class ScheduledJobAppService : IScheduledJobAppService, IScopedDependency
         CancellationToken cancellationToken = default)
     {
         _ = await FindAsync(id, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var query = _logRepository.GetQueryable()
-            .Where(x => x.JobId == id)
-            .AsQueryable();
-
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-            .OrderByDescending(x => x.StartedAt)
-            .Skip(skip)
-            .Take(take)
-            .ToListAsync(cancellationToken);
+        var page = _session.GetRepository<ScheduledJobLog>().GetPageList(input.PageSize, input.Page, (c, l) =>
+        {
+            c.where(() => l.JobId, id);
+            c.orderByDesc(() => l.StartedAt);
+        });
 
         return new PagedResultDto<ScheduledJobLogDto>
         {
-            Total = total,
-            Items = items.Select(ToLogDto).ToList()
+            Total = page.Total,
+            Items = page.Items.Select(ToLogDto).ToList()
         };
     }
 

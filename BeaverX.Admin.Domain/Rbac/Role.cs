@@ -1,7 +1,9 @@
-using BeaverX.Domain.Entities;
+﻿using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Rbac;
 
+[SooTable("sys_roles")]
 public class Role : AuditedEntity
 {
     public string Code { get; set; } = null!;

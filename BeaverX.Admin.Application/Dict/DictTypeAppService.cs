@@ -4,9 +4,10 @@ using BeaverX.Admin.Application.Contracts.Dict.Dtos;
 using BeaverX.Admin.Application.Contracts.Rbac.Dtos;
 using BeaverX.Admin.Application.Rbac;
 using BeaverX.Admin.Domain.Dict;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Dict;
 
@@ -15,49 +16,50 @@ public class DictTypeAppService : IDictTypeAppService, IScopedDependency
     private readonly IRepository<DictType> _dictTypeRepository;
     private readonly IRepository<DictData> _dictDataRepository;
     private readonly AppCacheInvalidator _cacheInvalidator;
+    private readonly MooSqlSession _session;
 
     public DictTypeAppService(
         IRepository<DictType> dictTypeRepository,
         IRepository<DictData> dictDataRepository,
-        AppCacheInvalidator cacheInvalidator)
+        AppCacheInvalidator cacheInvalidator,
+        MooSqlSession session)
     {
         _dictTypeRepository = dictTypeRepository;
         _dictDataRepository = dictDataRepository;
         _cacheInvalidator = cacheInvalidator;
+        _session = session;
     }
 
-    public async Task<PagedResultDto<DictTypeDto>> GetListAsync(
+    public Task<PagedResultDto<DictTypeDto>> GetListAsync(
         DictTypeQueryDto input,
         CancellationToken cancellationToken = default)
     {
-        var query = _dictTypeRepository.GetQueryable().AsQueryable();
+        cancellationToken.ThrowIfCancellationRequested();
+        var keyword = input.Keyword?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(input.Keyword))
+        var page = _session.GetRepository<DictType>().GetPageList(input.PageSize, input.Page, (c, d) =>
         {
-            var keyword = input.Keyword.Trim();
-            query = query.Where(x =>
-                x.Code.Contains(keyword) ||
-                x.Name.Contains(keyword));
-        }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                c.sinkOR()
+                    .whereLike(() => d.Code, keyword)
+                    .whereLike(() => d.Name, keyword)
+                    .rise();
+            }
 
-        if (input.IsEnabled.HasValue)
+            if (input.IsEnabled.HasValue)
+            {
+                c.where(() => d.IsEnabled, input.IsEnabled.Value);
+            }
+
+            c.orderByDesc(() => d.CreationTime);
+        });
+
+        return Task.FromResult(new PagedResultDto<DictTypeDto>
         {
-            query = query.Where(x => x.IsEnabled == input.IsEnabled.Value);
-        }
-
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-            .OrderByDescending(x => x.CreationTime)
-            .Skip(skip)
-            .Take(take)
-            .ToListAsync(cancellationToken);
-
-        return new PagedResultDto<DictTypeDto>
-        {
-            Total = total,
-            Items = items.Select(DictMapper.ToDictTypeDto).ToList()
-        };
+            Total = page.Total,
+            Items = page.Items.Select(DictMapper.ToDictTypeDto).ToList()
+        });
     }
 
     public async Task<DictTypeDto> GetAsync(long id, CancellationToken cancellationToken = default)

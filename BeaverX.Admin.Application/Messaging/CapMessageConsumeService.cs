@@ -1,7 +1,6 @@
 using BeaverX.Admin.Domain.Messaging;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace BeaverX.Admin.Application.Messaging;
@@ -55,7 +54,7 @@ public class CapMessageConsumeService : IScopedDependency
                 },
                 cancellationToken: cancellationToken);
         }
-        catch (DbUpdateException ex)
+        catch (Exception ex)
         {
             if (await IsConsumedAsync(capMessageId, cancellationToken))
             {

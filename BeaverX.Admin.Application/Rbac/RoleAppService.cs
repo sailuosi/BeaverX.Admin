@@ -2,10 +2,11 @@ using BeaverX.Admin.Application.Caching;
 using BeaverX.Admin.Application.Contracts.Rbac;
 using BeaverX.Admin.Application.Contracts.Rbac.Dtos;
 using BeaverX.Admin.Domain.Rbac;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
 using BeaverX.Domain.Uow;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Rbac;
 
@@ -16,56 +17,59 @@ public class RoleAppService : IRoleAppService, IScopedDependency
     private readonly IRepository<RoleMenu> _roleMenuRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly AppCacheInvalidator _cacheInvalidator;
+    private readonly MooSqlSession _session;
 
     public RoleAppService(
         IRepository<Role> roleRepository,
         IRepository<Menu> menuRepository,
         IRepository<RoleMenu> roleMenuRepository,
         IUnitOfWork unitOfWork,
-        AppCacheInvalidator cacheInvalidator)
+        AppCacheInvalidator cacheInvalidator,
+        MooSqlSession session)
     {
         _roleRepository = roleRepository;
         _menuRepository = menuRepository;
         _roleMenuRepository = roleMenuRepository;
         _unitOfWork = unitOfWork;
         _cacheInvalidator = cacheInvalidator;
+        _session = session;
     }
 
     public async Task<PagedResultDto<RoleDto>> GetListAsync(RoleQueryDto input, CancellationToken cancellationToken = default)
     {
-        var query = _roleRepository.GetQueryable()
-            .Include(x => x.RoleMenus)
-            .AsQueryable();
+        cancellationToken.ThrowIfCancellationRequested();
+        var keyword = input.Keyword?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(input.Keyword))
+        var page = _session.GetRepository<Role>().GetPageList(input.PageSize, input.Page, (c, r) =>
         {
-            var keyword = input.Keyword.Trim();
-            query = query.Where(x => x.Code.Contains(keyword) || x.Name.Contains(keyword));
-        }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                c.sinkOR()
+                    .whereLike(() => r.Code, keyword)
+                    .whereLike(() => r.Name, keyword)
+                    .rise();
+            }
 
-        if (input.IsEnabled.HasValue)
-        {
-            query = query.Where(x => x.IsEnabled == input.IsEnabled.Value);
-        }
+            if (input.IsEnabled.HasValue)
+            {
+                c.where(() => r.IsEnabled, input.IsEnabled.Value);
+            }
 
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-            .OrderBy(x => x.Sort)
-            .ThenByDescending(x => x.CreationTime)
-            .Skip(skip)
-            .Take(take)
-            .ToListAsync(cancellationToken);
+            c.orderBy(() => r.Sort)
+                .orderByDesc(() => r.CreationTime);
+        });
+
+        await PopulateRoleMenusAsync(page.Items, cancellationToken);
 
         var roleDtos = new List<RoleDto>();
-        foreach (var item in items)
+        foreach (var item in page.Items)
         {
             roleDtos.Add(await ToRoleDtoAsync(item, cancellationToken));
         }
 
         return new PagedResultDto<RoleDto>
         {
-            Total = total,
+            Total = page.Total,
             Items = roleDtos
         };
     }
@@ -142,16 +146,34 @@ public class RoleAppService : IRoleAppService, IScopedDependency
 
     private async Task<Role> FindRoleWithRelationsAsync(long id, CancellationToken cancellationToken)
     {
-        var role = await _roleRepository.GetQueryable()
-            .Include(x => x.RoleMenus)
-            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-
+        var role = await _roleRepository.FindAsync(x => x.Id == id, cancellationToken);
         if (role == null)
         {
             throw new BusinessException($"角色不存在: {id}");
         }
 
+        await PopulateRoleMenusAsync([role], cancellationToken);
         return role;
+    }
+
+    private async Task PopulateRoleMenusAsync(IEnumerable<Role> roles, CancellationToken cancellationToken)
+    {
+        var roleList = roles as IReadOnlyList<Role> ?? roles.ToList();
+        if (roleList.Count == 0)
+        {
+            return;
+        }
+
+        var roleIds = roleList.Select(x => x.Id).ToList();
+        var roleMenus = await _roleMenuRepository.GetListAsync(x => roleIds.Contains(x.RoleId), cancellationToken);
+        var menusByRole = roleMenus
+            .GroupBy(x => x.RoleId)
+            .ToDictionary(g => g.Key, g => (ICollection<RoleMenu>)g.ToList());
+
+        foreach (var role in roleList)
+        {
+            role.RoleMenus = menusByRole.GetValueOrDefault(role.Id) ?? [];
+        }
     }
 
     private async Task<RoleDto> ToRoleDtoAsync(Role role, CancellationToken cancellationToken)
@@ -166,9 +188,9 @@ public class RoleAppService : IRoleAppService, IScopedDependency
     }
 
     private async Task<List<long>> GetAllMenuIdsAsync(CancellationToken cancellationToken) =>
-        await _menuRepository.GetQueryable()
+        (await _menuRepository.GetListAsync(cancellationToken))
             .Select(x => x.Id)
-            .ToListAsync(cancellationToken);
+            .ToList();
 
     private async Task ReplaceRoleMenusAsync(long roleId, IEnumerable<long> menuIds, CancellationToken cancellationToken)
     {

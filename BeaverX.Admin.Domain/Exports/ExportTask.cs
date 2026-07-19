@@ -1,8 +1,10 @@
-using BeaverX.Admin.Domain.Shared.Exports;
+﻿using BeaverX.Admin.Domain.Shared.Exports;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Exports;
 
+[SooTable("export_tasks")]
 public class ExportTask : FullAuditedEntity
 {
     public long UserId { get; set; }

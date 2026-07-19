@@ -1,14 +1,16 @@
-using BeaverX.Admin.Domain.Shared.Rbac;
+﻿using BeaverX.Admin.Domain.Shared.Rbac;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Rbac;
 
+[SooTable("sys_menus")]
 public class Menu : FullAuditedEntity
 {
     public long? ParentId { get; set; }
     public string Name { get; set; } = null!;
     public MenuType MenuType { get; set; }
-    /// <summary>权限标识</summary>
+    /// <summary>鏉冮檺鏍囪瘑</summary>
     public string? Perms { get; set; }
     public string? Path { get; set; }
     public string? Component { get; set; }

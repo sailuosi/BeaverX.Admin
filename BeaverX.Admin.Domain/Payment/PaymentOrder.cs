@@ -1,10 +1,12 @@
 using BeaverX.Admin.Domain.Shared;
 using BeaverX.Admin.Domain.Shared.Payment;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Payment;
 
 /// <summary>支付订单（付款单）聚合根。</summary>
+[SooTable("pay_orders")]
 public class PaymentOrder : FullAuditedEntity
 {
     /// <summary>系统订单号（商户侧 out_trade_no）</summary>
@@ -45,7 +47,7 @@ public class PaymentOrder : FullAuditedEntity
     public string? ErrorCode { get; private set; }
     public string? ErrorMessage { get; private set; }
 
-    private PaymentOrder()
+    public PaymentOrder()
     {
     }
 

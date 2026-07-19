@@ -6,7 +6,7 @@ using BeaverX.Admin.Application.Contracts.Storage;
 using BeaverX.Admin.Domain.Shared.Json;
 using BeaverX.Admin.Infrastructure.Payment;
 using BeaverX.Admin.Infrastructure.Payment.WeChat;
-using BeaverX.Admin.EntityFrameworkCore;
+using BeaverX.Admin.MooSql;
 using BeaverX.Admin.Infrastructure.Caching;
 using BeaverX.Admin.Infrastructure.Realtime;
 using BeaverX.Admin.Infrastructure.Storage;
@@ -21,7 +21,7 @@ using Savorboard.CAP.InMemoryMessageQueue;
 namespace BeaverX.Admin.Infrastructure;
 
 [DependsOn(
-    typeof(BeaverXAdminEntityFrameworkCoreModule),
+    typeof(BeaverXAdminMooSqlModule),
     typeof(BeaverXAdminApplicationModule)
 )]
 public class BeaverXAdminInfrastructureModule : BeaverXModule

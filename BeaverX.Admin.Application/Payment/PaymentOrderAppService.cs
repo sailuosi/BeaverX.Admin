@@ -4,10 +4,11 @@ using BeaverX.Admin.Application.Contracts.Rbac.Dtos;
 using BeaverX.Admin.Application.Rbac;
 using BeaverX.Admin.Domain.Payment;
 using BeaverX.Admin.Domain.Shared.Payment;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Payment;
 
@@ -20,6 +21,7 @@ public class PaymentOrderAppService : IPaymentOrderAppService, IScopedDependency
     private readonly PaymentNotifyUrlBuilder _notifyUrlBuilder;
     private readonly PaymentOptions _paymentOptions;
     private readonly IPaymentChannelContextBuilder _channelContextBuilder;
+    private readonly MooSqlSession _session;
 
     public PaymentOrderAppService(
       IRepository<PaymentOrder> orderRepository,
@@ -28,7 +30,8 @@ public class PaymentOrderAppService : IPaymentOrderAppService, IScopedDependency
       IPaymentProviderResolver providerResolver,
       PaymentNotifyUrlBuilder notifyUrlBuilder,
       IOptions<PaymentOptions> paymentOptions,
-      IPaymentChannelContextBuilder channelContextBuilder)
+      IPaymentChannelContextBuilder channelContextBuilder,
+      MooSqlSession session)
     {
         _orderRepository = orderRepository;
         _channelRepository = channelRepository;
@@ -37,54 +40,52 @@ public class PaymentOrderAppService : IPaymentOrderAppService, IScopedDependency
         _notifyUrlBuilder = notifyUrlBuilder;
         _paymentOptions = paymentOptions.Value;
         _channelContextBuilder = channelContextBuilder;
+        _session = session;
     }
 
-    public async Task<PagedResultDto<PaymentOrderDto>> GetListAsync(
+    public Task<PagedResultDto<PaymentOrderDto>> GetListAsync(
       PaymentOrderQueryDto input,
       CancellationToken cancellationToken = default)
     {
-        var query = _orderRepository.GetQueryable();
+        cancellationToken.ThrowIfCancellationRequested();
+        var orderNo = input.OrderNo?.Trim();
+        var channelCode = input.ChannelCode?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(input.OrderNo))
+        var page = _session.GetRepository<PaymentOrder>().GetPageList(input.PageSize, input.Page, (c, o) =>
         {
-            var orderNo = input.OrderNo.Trim();
-            query = query.Where(x => x.OrderNo.Contains(orderNo));
-        }
+            if (!string.IsNullOrWhiteSpace(orderNo))
+            {
+                c.whereLike(() => o.OrderNo, orderNo);
+            }
 
-        if (!string.IsNullOrWhiteSpace(input.ChannelCode))
+            if (!string.IsNullOrWhiteSpace(channelCode))
+            {
+                c.where(() => o.ChannelCode, channelCode);
+            }
+
+            if (input.Status.HasValue)
+            {
+                c.where(() => o.Status, input.Status.Value);
+            }
+
+            if (input.StartTime.HasValue)
+            {
+                c.where(() => o.CreationTime, input.StartTime.Value, ">=");
+            }
+
+            if (input.EndTime.HasValue)
+            {
+                c.where(() => o.CreationTime, input.EndTime.Value, "<=");
+            }
+
+            c.orderByDesc(() => o.CreationTime);
+        });
+
+        return Task.FromResult(new PagedResultDto<PaymentOrderDto>
         {
-            var channelCode = input.ChannelCode.Trim();
-            query = query.Where(x => x.ChannelCode == channelCode);
-        }
-
-        if (input.Status.HasValue)
-        {
-            query = query.Where(x => x.Status == input.Status.Value);
-        }
-
-        if (input.StartTime.HasValue)
-        {
-            query = query.Where(x => x.CreationTime >= input.StartTime.Value);
-        }
-
-        if (input.EndTime.HasValue)
-        {
-            query = query.Where(x => x.CreationTime <= input.EndTime.Value);
-        }
-
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-          .OrderByDescending(x => x.CreationTime)
-          .Skip(skip)
-          .Take(take)
-          .ToListAsync(cancellationToken);
-
-        return new PagedResultDto<PaymentOrderDto>
-        {
-            Total = total,
-            Items = items.Select(PaymentMapper.ToOrderDto).ToList(),
-        };
+            Total = page.Total,
+            Items = page.Items.Select(PaymentMapper.ToOrderDto).ToList(),
+        });
     }
 
     public async Task<PaymentOrderDto> GetAsync(long id, CancellationToken cancellationToken = default)
@@ -102,8 +103,7 @@ public class PaymentOrderAppService : IPaymentOrderAppService, IScopedDependency
             throw new BusinessException("订单号不能为空");
         }
 
-        var entity = await _orderRepository.GetQueryable()
-          .FirstOrDefaultAsync(x => x.OrderNo == orderNo.Trim(), cancellationToken);
+        var entity = await _orderRepository.FindAsync(x => x.OrderNo == orderNo.Trim(), cancellationToken);
 
         if (entity == null)
         {
@@ -125,8 +125,7 @@ public class PaymentOrderAppService : IPaymentOrderAppService, IScopedDependency
         }
 
         var channelCode = input.ChannelCode.Trim();
-        var channel = await _channelRepository.GetQueryable()
-          .FirstOrDefaultAsync(x => x.ChannelCode == channelCode, cancellationToken);
+        var channel = await _channelRepository.FindAsync(x => x.ChannelCode == channelCode, cancellationToken);
 
         if (channel == null)
         {
@@ -356,8 +355,7 @@ public class PaymentOrderAppService : IPaymentOrderAppService, IScopedDependency
       string channelCode,
       CancellationToken cancellationToken)
     {
-        var channel = await _channelRepository.GetQueryable()
-          .FirstOrDefaultAsync(x => x.ChannelCode == channelCode, cancellationToken);
+        var channel = await _channelRepository.FindAsync(x => x.ChannelCode == channelCode, cancellationToken);
 
         if (channel == null)
         {

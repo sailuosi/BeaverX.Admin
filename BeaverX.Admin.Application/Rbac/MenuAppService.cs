@@ -4,8 +4,6 @@ using BeaverX.Admin.Application.Contracts.Rbac.Dtos;
 using BeaverX.Admin.Domain.Rbac;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
-
 namespace BeaverX.Admin.Application.Rbac;
 
 public class MenuAppService : IMenuAppService, IScopedDependency
@@ -162,9 +160,9 @@ public class MenuAppService : IMenuAppService, IScopedDependency
             throw new BusinessException("只能在同一层级内排序");
         }
 
-        var expectedCount = await _menuRepository.GetQueryable()
-            .Where(x => x.ParentId == input.ParentId && !x.IsDeleted)
-            .CountAsync(cancellationToken);
+        var expectedCount = await _menuRepository.GetCountAsync(
+            x => x.ParentId == input.ParentId,
+            cancellationToken);
 
         if (expectedCount != orderedIds.Count)
         {

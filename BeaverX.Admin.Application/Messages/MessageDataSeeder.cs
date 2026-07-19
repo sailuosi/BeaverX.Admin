@@ -3,7 +3,6 @@ using BeaverX.Admin.Domain.Messages;
 using BeaverX.Admin.Domain.Rbac;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace BeaverX.Admin.Application.Messages;
@@ -26,8 +25,7 @@ public class MessageDataSeeder : IScopedDependency, IDataSeeder
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
-        var adminUser = await _userRepository.GetQueryable()
-          .FirstOrDefaultAsync(x => x.UserName == "admin", cancellationToken);
+        var adminUser = await _userRepository.FindAsync(x => x.UserName == "admin", cancellationToken);
 
         if (adminUser == null)
         {

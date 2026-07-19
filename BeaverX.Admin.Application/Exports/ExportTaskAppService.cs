@@ -1,14 +1,15 @@
 using System.Text.Json;
 using BeaverX.Admin.Application.Contracts.Exports;
 using BeaverX.Admin.Application.Contracts.Exports.Dtos;
-using BeaverX.Admin.Application.Realtime;
 using BeaverX.Admin.Application.Contracts.Storage;
+using BeaverX.Admin.Application.Realtime;
 using BeaverX.Admin.Domain.Exports;
 using BeaverX.Admin.Domain.Shared.Exports;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
 using BeaverX.Domain.Users;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Exports;
 
@@ -26,6 +27,7 @@ public class ExportTaskAppService : IExportTaskAppService, IScopedDependency
     private readonly IBlobStorage _blobStorage;
     private readonly RealtimePublisher _realtimePublisher;
     private readonly ICurrentUser _currentUser;
+    private readonly MooSqlSession _session;
 
     public ExportTaskAppService(
         IRepository<ExportTask> exportTaskRepository,
@@ -33,7 +35,8 @@ public class ExportTaskAppService : IExportTaskAppService, IScopedDependency
         IExportTaskPublisher exportTaskPublisher,
         IBlobStorage blobStorage,
         RealtimePublisher realtimePublisher,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        MooSqlSession session)
     {
         _exportTaskRepository = exportTaskRepository;
         _handlerRegistry = handlerRegistry;
@@ -41,6 +44,7 @@ public class ExportTaskAppService : IExportTaskAppService, IScopedDependency
         _blobStorage = blobStorage;
         _realtimePublisher = realtimePublisher;
         _currentUser = currentUser;
+        _session = session;
     }
 
     public async Task<ExportTaskDto> CreateAsync(
@@ -75,26 +79,27 @@ public class ExportTaskAppService : IExportTaskAppService, IScopedDependency
         return ToDto(entity);
     }
 
-    public async Task<List<ExportTaskDto>> GetListAsync(CancellationToken cancellationToken = default)
+    public Task<List<ExportTaskDto>> GetListAsync(CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
-        var items = await _exportTaskRepository.GetQueryable()
-            .Where(x => x.UserId == userId)
-            .OrderByDescending(x => x.CreationTime)
-            .Take(50)
-            .ToListAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        return items.Select(ToDto).ToList();
+        var page = _session.GetRepository<ExportTask>().GetPageList(50, 1, (c, t) =>
+        {
+            c.where(() => t.UserId, userId);
+            c.orderByDesc(() => t.CreationTime);
+        });
+
+        return Task.FromResult(page.Items.Select(ToDto).ToList());
     }
 
     public async Task<int> GetActiveCountAsync(CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
-        var count = await _exportTaskRepository.GetQueryable()
-            .LongCountAsync(
-                x => x.UserId == userId &&
-                     (x.Status == ExportTaskStatus.Pending || x.Status == ExportTaskStatus.Processing),
-                cancellationToken);
+        var count = await _exportTaskRepository.GetCountAsync(
+            x => x.UserId == userId &&
+                 (x.Status == ExportTaskStatus.Pending || x.Status == ExportTaskStatus.Processing),
+            cancellationToken);
 
         return (int)count;
     }

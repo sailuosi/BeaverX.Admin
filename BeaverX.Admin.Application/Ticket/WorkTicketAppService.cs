@@ -6,10 +6,11 @@ using BeaverX.Admin.Application.Rbac;
 using BeaverX.Admin.Domain.Rbac;
 using BeaverX.Admin.Domain.Ticket;
 using BeaverX.Admin.Domain.Shared.Ticket;
+using BeaverX.Admin.MooSql;
 using BeaverX.Core.Dependency;
 using BeaverX.Domain.Repositories;
 using BeaverX.Domain.Users;
-using Microsoft.EntityFrameworkCore;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Application.Ticket;
 
@@ -26,15 +27,18 @@ public class WorkTicketAppService : IWorkTicketAppService, IScopedDependency
     private readonly IRepository<WorkTicket> _workTicketRepository;
     private readonly IRepository<User> _userRepository;
     private readonly ICurrentUser _currentUser;
+    private readonly MooSqlSession _session;
 
     public WorkTicketAppService(
         IRepository<WorkTicket> workTicketRepository,
         IRepository<User> userRepository,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        MooSqlSession session)
     {
         _workTicketRepository = workTicketRepository;
         _userRepository = userRepository;
         _currentUser = currentUser;
+        _session = session;
     }
 
     public Task<PagedResultDto<WorkTicketDto>> GetListAsync(
@@ -47,9 +51,9 @@ public class WorkTicketAppService : IWorkTicketAppService, IScopedDependency
         CancellationToken cancellationToken = default)
         => QueryPageAsync(
             input,
-            query => query.Where(x =>
-                x.Status == WorkTicketStatus.Pending ||
-                x.Status == WorkTicketStatus.Processing),
+            (c, t) => c.whereIn(
+                () => t.Status,
+                [WorkTicketStatus.Pending, WorkTicketStatus.Processing]),
             cancellationToken);
 
     public async Task<WorkTicketDto> GetAsync(long id, CancellationToken cancellationToken = default)
@@ -177,39 +181,35 @@ public class WorkTicketAppService : IWorkTicketAppService, IScopedDependency
 
     private async Task<PagedResultDto<WorkTicketDto>> QueryPageAsync(
         WorkTicketQueryDto input,
-        Func<IQueryable<WorkTicket>, IQueryable<WorkTicket>>? filter,
+        Action<SQLClip, WorkTicket>? extraFilter,
         CancellationToken cancellationToken)
     {
-        var query = _workTicketRepository.GetQueryable().AsQueryable();
-        if (filter != null)
+        cancellationToken.ThrowIfCancellationRequested();
+        var keyword = input.Keyword?.Trim();
+
+        var page = _session.GetRepository<WorkTicket>().GetPageList(input.PageSize, input.Page, (c, t) =>
         {
-            query = filter(query);
-        }
+            extraFilter?.Invoke(c, t);
 
-        if (!string.IsNullOrWhiteSpace(input.Keyword))
-        {
-            var keyword = input.Keyword.Trim();
-            query = query.Where(x =>
-                x.TicketNo.Contains(keyword) ||
-                x.Title.Contains(keyword) ||
-                x.Content.Contains(keyword) ||
-                (x.ProcessResult != null && x.ProcessResult.Contains(keyword)));
-        }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                c.sinkOR()
+                    .whereLike(() => t.TicketNo, keyword)
+                    .whereLike(() => t.Title, keyword)
+                    .whereLike(() => t.Content, keyword)
+                    .whereLike(() => t.ProcessResult!, keyword)
+                    .rise();
+            }
 
-        if (input.Status.HasValue)
-        {
-            query = query.Where(x => x.Status == input.Status.Value);
-        }
+            if (input.Status.HasValue)
+            {
+                c.where(() => t.Status, input.Status.Value);
+            }
 
-        var total = await query.LongCountAsync(cancellationToken);
-        var (skip, take) = RbacQueryHelper.GetPaging(input.Page, input.PageSize);
-        var items = await query
-            .OrderByDescending(x => x.CreationTime)
-            .Skip(skip)
-            .Take(take)
-            .ToListAsync(cancellationToken);
+            c.orderByDesc(() => t.CreationTime);
+        });
 
-        var userIds = items
+        var userIds = page.Items
             .SelectMany(x => new long?[] { x.UserId, x.HandlerUserId })
             .Where(id => id.HasValue && id.Value > 0)
             .Select(id => id!.Value)
@@ -219,8 +219,8 @@ public class WorkTicketAppService : IWorkTicketAppService, IScopedDependency
 
         return new PagedResultDto<WorkTicketDto>
         {
-            Total = total,
-            Items = items.Select(entity => ToDto(entity, userMap)).ToList()
+            Total = page.Total,
+            Items = page.Items.Select(entity => ToDto(entity, userMap)).ToList()
         };
     }
 
@@ -259,14 +259,10 @@ public class WorkTicketAppService : IWorkTicketAppService, IScopedDependency
             return [];
         }
 
-        return await _userRepository.GetQueryable()
-            .AsNoTracking()
-            .Where(x => ids.Contains(x.Id))
-            .Select(x => new { x.Id, x.NickName, x.UserName })
-            .ToDictionaryAsync(
-                x => x.Id,
-                x => x.NickName ?? x.UserName,
-                cancellationToken);
+        var users = await _userRepository.GetListAsync(x => ids.Contains(x.Id), cancellationToken);
+        return users.ToDictionary(
+            x => x.Id,
+            x => x.NickName ?? x.UserName);
     }
 
     private static string GenerateTicketNo() =>

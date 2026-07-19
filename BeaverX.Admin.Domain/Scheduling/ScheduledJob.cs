@@ -1,8 +1,10 @@
-using BeaverX.Admin.Domain.Shared.Scheduling;
+﻿using BeaverX.Admin.Domain.Shared.Scheduling;
 using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Scheduling;
 
+[SooTable("sys_scheduled_jobs")]
 public class ScheduledJob : FullAuditedEntity
 {
     public string JobCode { get; set; } = null!;

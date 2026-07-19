@@ -19,7 +19,7 @@
 |------|------|
 | 运行时 | .NET 10 |
 | Web | ASP.NET Core + BeaverX.WebMvc |
-| ORM | Entity Framework Core + **PostgreSQL**（`master`）/ **MySQL**（`master-mysql`）；SqlSugar + **PostgreSQL**（`sqlsugar`）/ **MySQL**（`sqlsugar-mysql`） |
+| ORM | Entity Framework Core + **PostgreSQL**（`master`）/ **MySQL**（`master-mysql`）；SqlSugar + **PostgreSQL**（`sqlsugar`）/ **MySQL**（`sqlsugar-mysql`）；**mooSQL** + **PostgreSQL**（`moosql`） |
 | 认证 | JWT Bearer + Refresh Token |
 | 日志 | Serilog（控制台 + 本地文件） |
 | 对象存储 | MinIO（可选） |
@@ -27,11 +27,11 @@
 ## 环境要求
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- **PostgreSQL 14+**（`master` / `sqlsugar`）或 **MySQL 8+**（`master-mysql` / `sqlsugar-mysql`，见下文）
+- **PostgreSQL 14+**（`master` / `sqlsugar` / `moosql`）或 **MySQL 8+**（`master-mysql` / `sqlsugar-mysql`，见下文）
 - （可选）MinIO，用于文件上传
 - 前端项目：[beaverx-vue-admin](https://github.com/hdonghua/beaverx-vue-admin)
 
-## 数据库选型（EF Core / SqlSugar）
+## 数据库选型（EF Core / SqlSugar / mooSQL）
 
 后端按 **Git 分支** 区分 ORM / 数据库驱动，**前端无需改动**。
 
@@ -41,6 +41,7 @@
 | `master-mysql` | EF Core + MySQL 8+ | MySQL 版本，需手动切换分支 |
 | `sqlsugar` | **SqlSugar** + PostgreSQL | CodeFirst 自动同步表；**须先手动建空库**；改 `DbType` 可接其它库 |
 | `sqlsugar-mysql` | **SqlSugar** + MySQL 8+ | SqlSugar 的 MySQL 预置分支；同样须先手动建空库 |
+| `moosql` | **mooSQL** + PostgreSQL | `BeaverX.Admin.MooSql`；DEBUG 下 `createAuto` 建表/补列；**须先手动建空库** |
 
 ### 切换到 MySQL（`master-mysql`）
 
@@ -108,6 +109,40 @@ git checkout sqlsugar
 dotnet run --project BeaverX.Admin.Http.Host
 ```
 
+### 切换到 mooSQL（`moosql`）
+
+```bash
+git fetch origin
+git checkout moosql
+```
+
+编辑 `BeaverX.Admin.Http.Host/appsettings.Development.json`（PostgreSQL 连接串，与 `master` 相同格式）：
+
+```json
+{
+  "ConnectionStrings": {
+    "Default": "Host=localhost;Port=5432;Database=beaverx-admin;Username=postgres;Password=你的密码"
+  }
+}
+```
+
+> **必须先手动建库**：与 SqlSugar 分支相同，Hangfire 启动即连库；请先创建空库再启动。
+>
+> **DEBUG** 下会按 Domain 实体执行 mooSQL `createAuto`（表不存在则建表、已存在则尽量补列）。**Release** 不自动建表，请用已对齐的库或自备 DDL。
+>
+> 本地 NuGet：仓库根目录 `nuget.config` 指向 `mooSQL.Ext` 本地包源（或自行配置等价 feed）。
+
+差异摘要：
+
+- ORM：mooSQL（`mooSQL.Ext`）+ `BeaverX.Admin.MooSql`（`IRepository` / `IUnitOfWork` 适配器）
+- 建库：手动创建空数据库
+- 建表：DEBUG `MooSqlSchemaSync`；无 EF Migrations
+- Hangfire / CAP：仍使用同一业务连接串（PostgreSQL）
+
+```bash
+dotnet run --project BeaverX.Admin.Http.Host
+```
+
 ### 切换到 SqlSugar + MySQL（`sqlsugar-mysql`）
 
 ```bash
@@ -168,7 +203,7 @@ options.ConnectionString = "你的连接串";
 }
 ```
 
-> `sqlsugar` / `sqlsugar-mysql`：请先**手动创建**连接串中的空库，再启动（表会自动同步）。
+> `sqlsugar` / `sqlsugar-mysql` / `moosql`：请先**手动创建**连接串中的空库，再启动（表会自动同步或 DEBUG 建表）。
 
 ### 2. 执行迁移
 
@@ -182,7 +217,7 @@ dotnet ef database update \
   --startup-project BeaverX.Admin.Http.Host
 ```
 
-`sqlsugar` / `sqlsugar-mysql`：**跳过本步**（无 EF 迁移）；确保空库已创建即可。
+`sqlsugar` / `sqlsugar-mysql` / `moosql`：**跳过本步**（无 EF 迁移）；确保空库已创建即可。`moosql` 在 **DEBUG** 下会 `createAuto` 同步业务表。
 
 ### 3. 启动 API
 
@@ -211,9 +246,9 @@ BeaverX.Admin/
 ├── BeaverX.Admin.Infrastructure/        # MinIO、CAP、JWT 签发、密码哈希等技术实现
 ├── BeaverX.Admin.Application/           # AppService、Seeder、业务编排
 ├── BeaverX.Admin.Application.Contracts/ # DTO、IAppService、基础设施接口
-├── BeaverX.Admin.Domain/                # 实体、IDataSeeder
+├── BeaverX.Admin.Domain/                # 实体、IDataSeeder（mooSQL 分支含 [SooTable]）
 ├── BeaverX.Admin.Domain.Shared/         # 权限码、枚举等共享常量
-└── BeaverX.Admin.EntityFrameworkCore/   # DbContext、Migrations
+└── BeaverX.Admin.MooSql/                # mooSQL 适配（本分支）；其它分支为 EntityFrameworkCore / SqlSugar
 ```
 
 ### 分层职责
@@ -225,7 +260,7 @@ BeaverX.Admin/
 | Application.Contracts | 对外契约 | `IConfigAppService`、`IBlobStorage`、`IJwtTokenService` |
 | Application | 业务实现 | `ConfigAppService`、`ExportTaskMessageService` |
 | Infrastructure | 技术细节实现 | `MinioBlobStorage`、`JwtTokenService`、`ExportTaskCapSubscriber` |
-| EntityFrameworkCore | 持久化 | `AdminDbContext`、迁移 |
+| MooSql（本分支） | 持久化 | `BeaverXAdminMooSqlModule`、`MooRepository`、DEBUG 建表 |
 | Http.Api | HTTP 适配 | `ConfigController` |
 | Http.Host | 组合根、中间件 | JWT Bearer 校验、CORS、模块注册 |
 

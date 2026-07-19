@@ -1,7 +1,9 @@
-using BeaverX.Domain.Entities;
+﻿using BeaverX.Domain.Entities;
+using mooSQL.data;
 
 namespace BeaverX.Admin.Domain.Config;
 
+[SooTable("sys_configs")]
 public class SysConfig : FullAuditedEntity
 {
     public string Key { get; set; } = null!;
